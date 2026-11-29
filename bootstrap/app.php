@@ -16,6 +16,9 @@ return Application::configure(basePath: dirname(__DIR__))
             },
         )
         ->withMiddleware(function (Middleware $middleware) {
+        $middleware->alias([
+            'operador.plataforma' => \App\Http\Middleware\AsegurarOperadorPlataforma::class,
+        ]);
         $middleware->web(append: [
             \App\Http\Middleware\ConfigurarConexionGiroSesion::class,
         ]);

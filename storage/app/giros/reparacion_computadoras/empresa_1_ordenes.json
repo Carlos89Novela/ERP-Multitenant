@@ -29,5 +29,36 @@
         "asignado_a_id": 4,
         "asignado_a_nombre": "Empleado Técnico Prueba",
         "asignado_a_rol": "empleado_tecnico"
+    },
+    {
+        "id": "ord_oulmcuftlc",
+        "folio": "ORD-2026-TPWMU",
+        "cliente_id": "cli_vl392opynu",
+        "cliente_nombre": "Cliente 1",
+        "equipo_id": "eq_qxof9mpj",
+        "equipo": "Laptop DELL DELL Pro 14",
+        "tipo_equipo": "Laptop",
+        "serie": "",
+        "servicio": "Formateo, sistema operativo y drivers",
+        "falla": "Formateo, sistema operativo y drivers",
+        "estado": "Recepción",
+        "diagnostico": "Pendiente de revisión técnica en taller.",
+        "costo_estimado": null,
+        "actualizado_en": "2026-11-29 20:11",
+        "historial": [
+            {
+                "estado": "Recepción",
+                "nota": "Orden generada por el cliente. Detalle: Formateo, sistema operativo y drivers",
+                "fecha": "2026-11-29 20:10"
+            },
+            {
+                "estado": "Recepción",
+                "nota": "Responsable asignado: Empleado Técnico Prueba (Propietario Prueba)",
+                "fecha": "2026-11-29 20:11"
+            }
+        ],
+        "asignado_a_id": 4,
+        "asignado_a_nombre": "Empleado Técnico Prueba",
+        "asignado_a_rol": "empleado_tecnico"
     }
 ]

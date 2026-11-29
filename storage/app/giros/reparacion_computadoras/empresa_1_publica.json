@@ -6,8 +6,8 @@
     "whatsapp": "",
     "direccion": "",
     "horario": "Lun - Vie 9:00 a 18:00",
-    "fuente_familia": "Inter, system-ui, -apple-system, sans-serif",
-    "color_primario": "#823cec",
+    "fuente_familia": "Georgia, \"Times New Roman\", serif",
+    "color_primario": "#161c6f",
     "color_acento": "#1fbbdb",
     "icono_predeterminado": "💻",
     "color_fondo": "#09090b",
@@ -15,7 +15,7 @@
     "fondo_imagen": "\/uploads\/giros\/reparacion_computadoras\/empresa_1\/fondo_1795708939_szBmKO.jpg",
     "fondo_degradado": "ninguno",
     "fondo_estatico": true,
-    "transparencia_flotantes": 40,
+    "transparencia_flotantes": 75,
     "carrusel_intervalo_ms": 4500,
     "imagenes": [
         {
