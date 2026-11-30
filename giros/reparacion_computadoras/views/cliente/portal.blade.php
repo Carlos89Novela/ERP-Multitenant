@@ -4,7 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mis Equipos en Reparación — {{ $empresa->nombre ?? 'Taller' }}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
     <style>
         @php
             $transpPct = max(0, min(85, (int) ($config['transparencia_flotantes'] ?? 25)));
@@ -90,6 +89,7 @@
         ::-webkit-scrollbar-track { background: var(--taller-bg); }
         ::-webkit-scrollbar-thumb { background: var(--taller-border); border-radius: 9999px; border: 2px solid var(--taller-bg); }
         ::-webkit-scrollbar-thumb:hover { background: var(--taller-primary); }    </style>
+    <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="min-h-screen antialiased">
     <header class="border-b" style="border-color: var(--taller-border); background-color: var(--taller-card);">
@@ -125,7 +125,20 @@
             </div>
         @endif
 
-        <section class="taller-card p-6 space-y-4">
+                <div class="flex flex-wrap items-center gap-2 mb-5">
+            <button type="button" id="tabBtnClienteEquipos" onclick="cambiarPestanaCliente('equipos')"
+                    class="px-4 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer"
+                    style="background: var(--taller-primary);">
+                Mis equipos en reparación ({{ count($ordenes ?? []) }})
+            </button>
+            <button type="button" id="tabBtnClienteSolicitud" onclick="cambiarPestanaCliente('solicitud')"
+                    class="px-4 py-2 rounded-lg text-xs font-semibold taller-surface text-zinc-300 hover:text-white cursor-pointer">
+                Registrar equipo y solicitar reparación
+            </button>
+        </div>
+</div>
+<div id="panelClienteSolicitud" class="hidden space-y-6">
+<section class="taller-card p-6 space-y-4">
             <div>
                 <h2 class="text-lg font-bold">Registrar equipo y solicitar reparación</h2>
                 <p class="text-xs" style="color: var(--taller-muted);">Agrega tu equipo y genera una orden con folio para consultar su estado.</p>
@@ -278,30 +291,60 @@
             </form>
         </div>
 
-        <script>
-            (function () {
-                const selSrv = document.getElementById('servicioSeleccionadoPortal');
-                const inpFalla = document.getElementById('fallaReportadaPortal');
-                if (!selSrv || !inpFalla) return;
-                selSrv.addEventListener('change', function () {
-                    const elegido = selSrv.value.trim();
-                    if (!elegido) return;
-                    if (inpFalla.value.trim() === '') {
-                        inpFalla.value = elegido;
-                    } else if (!inpFalla.value.toLowerCase().includes(elegido.toLowerCase())) {
-                        inpFalla.value = elegido + ' - ' + inpFalla.value.trim();
-                    }
-                });
-            })();
-        </script>
         </section>
-
-        <section class="space-y-4">
+</div>
+        <div id="panelClienteEquipos" class="space-y-6">
+<section class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                     <h2 class="text-lg font-bold">Mis equipos en reparación ({{ count($ordenes) }})</h2>
                     <p class="text-xs" style="color: var(--taller-muted);">Estado actual e historial de cada equipo.</p>
-                </div>
+<!-- SUBPESTANAS_ESTADO_PORTAL_START -->
+@php
+    $ordenesLiteralLista = is_array($ordenes ?? null) ? $ordenes : (is_object($ordenes ?? null) ? $ordenes->all() : []);
+    $estadosLiteralesUnicos = [];
+    $conteoEstadosLiterales = [];
+
+    foreach ($ordenesLiteralLista as $oLit) {
+        $estLit = trim((string) ($oLit['estado'] ?? ''));
+        if ($estLit === '') {
+            continue;
+        }
+        $claveNorm = mb_strtolower($estLit);
+        if (! isset($estadosLiteralesUnicos[$claveNorm])) {
+            $estadosLiteralesUnicos[$claveNorm] = $estLit;
+            $conteoEstadosLiterales[$claveNorm] = 0;
+        }
+        $conteoEstadosLiterales[$claveNorm]++;
+    }
+@endphp
+<div class="flex flex-wrap items-center justify-between gap-2 mb-4" id="barraSubpestanasEstadoPortal">
+    <div class="flex flex-wrap items-center gap-1.5" id="subtabsEstadoLiteral">
+        <button type="button" data-estado-literal-btn="" onclick="filtrarEstadoLiteralPortal('')"
+                class="subtab-estado-literal px-3 py-1.5 rounded-lg text-xs font-semibold text-white cursor-pointer"
+                style="background: var(--taller-primary);">
+            Todos ({{ count($ordenesLiteralLista) }})
+        </button>
+        @foreach($estadosLiteralesUnicos as $claveEst => $etiquetaEst)
+            <button type="button" data-estado-literal-btn="{{ $etiquetaEst }}" onclick="filtrarEstadoLiteralPortal(@json($etiquetaEst))"
+                    class="subtab-estado-literal px-3 py-1.5 rounded-lg text-xs font-semibold taller-surface text-zinc-300 hover:text-white cursor-pointer">
+                {{ $etiquetaEst }} ({{ $conteoEstadosLiterales[$claveEst] ?? 0 }})
+            </button>
+        @endforeach
+    </div>
+
+    <div class="flex items-center gap-2">
+        <label for="selectEstadoLiteralPortal" class="text-xs" style="color: var(--taller-muted);">Estado exacto:</label>
+        <select id="selectEstadoLiteralPortal" onchange="filtrarEstadoLiteralPortal(this.value)" class="taller-input px-2.5 py-1.5 text-xs">
+            <option value="">Todos ({{ count($ordenesLiteralLista) }})</option>
+            @foreach($estadosLiteralesUnicos as $claveEst => $etiquetaEst)
+                <option value="{{ $etiquetaEst }}">{{ $etiquetaEst }} ({{ $conteoEstadosLiterales[$claveEst] ?? 0 }})</option>
+            @endforeach
+        </select>
+    </div>
+</div>
+<!-- SUBPESTANAS_ESTADO_PORTAL_END -->
+</div>
                 <form method="GET" action="{{ route('taller.computadoras.cliente.portal') }}" class="flex gap-2">
                     <input type="text" name="folio" value="{{ $folioBuscado }}" placeholder="Buscar folio (ej. ORD-2026-1001)" class="px-3 py-1.5 taller-input text-xs">
                     <button type="submit" class="px-3 py-1.5 text-xs font-semibold taller-btn">Buscar</button>
@@ -332,7 +375,7 @@
                                 default => 'border-indigo-500/60 bg-indigo-950/30 text-indigo-300',
                             };
                         @endphp
-                        <article class="taller-card p-5 space-y-4">
+                        <article class="taller-card p-5 space-y-4" data-estado-literal="{{ trim((string) $estadoActual) }}">
                             <div class="flex items-start justify-between gap-3">
                                 <div>
                                     <p class="text-xs font-mono" style="color: var(--taller-muted);">{{ $ord['folio'] }}</p>
@@ -357,43 +400,88 @@
                                         Servicios sugeridos registrados: {{ implode(', ', (array) $ord['servicios_sugeridos']) }}. Se habilitarán para aceptar o rechazar cuando la orden pase a <strong>En espera de autorización</strong>.
                                     </div>
                                 @endif
-                                @if(($ord['estado'] ?? '') === 'En espera de autorización')
-                                    @php
-                                        $itemsCotPortal = is_array($ord['cotizacion_items'] ?? null) && ! empty($ord['cotizacion_items'])
-                                            ? $ord['cotizacion_items']
-                                            : array_map(fn ($s) => ['servicio' => $s, 'precio' => 0, 'motivo' => ($ord['motivos_servicios_sugeridos'][$s] ?? '')], (array) ($ord['servicios_sugeridos'] ?? []));
-                                    @endphp
-                                    <form method="POST" action="{{ route('taller.computadoras.cliente.ordenes.autorizar', ['ordenId' => $ord['id']]) }}" class="mt-3 p-3 rounded taller-surface space-y-3 text-xs">
+                                                                @if(($ord['estado'] ?? '') === 'En espera de autorización')
+                                    <form method="POST" action="{{ route('taller.computadoras.cliente.ordenes.autorizar', ['ordenId' => $ord['folio'] ?? $ord['id']]) }}" class="mt-3 rounded-lg border p-3 space-y-2.5" style="border-color: var(--taller-border); background: rgba(255,255,255,0.02);">
                                         @csrf
-                                        <p class="font-semibold" style="color: var(--taller-accent);">Revisión de cotización — responde cada servicio sugerido:</p>
-                                        @if(!empty($itemsCotPortal))
-                                            <div class="space-y-2">
-                                                @foreach($itemsCotPortal as $idxSrv => $itSrv)
-                                                    <div class="p-2.5 rounded border space-y-1.5" style="border-color: var(--taller-border); background-color: var(--taller-card);">
-                                                        <div class="flex flex-wrap items-center justify-between gap-2">
-                                                            <span class="font-semibold">{{ $itSrv['servicio'] ?? '' }}</span>
-                                                            @if(!empty($itSrv['precio']))
-                                                                <span class="font-mono" style="color: var(--taller-accent);">${{ number_format((float) $itSrv['precio'], 2) }}</span>
-                                                            @endif
-                                                        </div>
-                                                        @if(!empty($itSrv['motivo']))
-                                                            <p class="text-[11px]" style="color: var(--taller-muted);">Motivo del técnico: {{ $itSrv['motivo'] }}</p>
-                                                        @endif
-                                                        <div class="flex items-center gap-4 pt-1">
-                                                            <label class="inline-flex items-center gap-1.5 cursor-pointer">
-                                                                <input type="radio" name="decisiones_servicios[{{ $idxSrv }}]" value="aceptar" checked>
-                                                                <span>Aceptar</span>
-                                                            </label>
-                                                            <label class="inline-flex items-center gap-1.5 cursor-pointer">
-                                                                <input type="radio" name="decisiones_servicios[{{ $idxSrv }}]" value="rechazar">
-                                                                <span>Rechazar</span>
-                                                            </label>
-                                                        </div>
+                                        <p class="text-xs font-semibold" style="color: var(--taller-accent);">Revisión de cotización — responde cada servicio o artículo sugerido:</p>
+                                        @php
+                                            $itemsCotPortal = is_array($ord['cotizacion_items'] ?? null) && ! empty($ord['cotizacion_items'])
+                                                ? $ord['cotizacion_items']
+                                                : array_map(fn ($s) => ['servicio' => $s, 'precio' => (float) ($ord['costo_estimado'] ?? 0), 'motivo' => ($ord['motivos_servicios_sugeridos'][$s] ?? '')], (array) ($ord['servicios_sugeridos'] ?? []));
+                                            $artsCotPortal = is_array($ord['articulos_sugeridos'] ?? null) ? $ord['articulos_sugeridos'] : [];
+                                        @endphp
+
+                                        @if(count($itemsCotPortal) > 0)
+                                            <p class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 pt-1">Servicios sugeridos</p>
+                                            @foreach($itemsCotPortal as $idxSrv => $itSrv)
+                                                @php
+                                                    $candidatoSrv = trim((string) ($itSrv['servicio'] ?? ''));
+$fallbackSrv = trim((string) ($ord['servicios_sugeridos'][$idxSrv] ?? ($ord['servicio'] ?? '')));
+if ($candidatoSrv === '' || stripos($candidatoSrv, 'Servicio técnico sugerido') === 0) {
+    $candidatoSrv = $fallbackSrv !== '' ? $fallbackSrv : ($candidatoSrv !== '' ? $candidatoSrv : 'Servicio técnico');
+}
+$nombreSrvReal = preg_replace('/\s*\($[0-9,\.]+\)\s*$/', '', $candidatoSrv) ?: $candidatoSrv;
+                                                    $precioSrv = (float) ($itSrv['precio'] ?? 0);
+                                                    $motivoSrv = (string) ($itSrv['motivo'] ?? '');
+                                                    $estPrevSrv = (string) ($itSrv['estado'] ?? 'aceptar');
+                                                @endphp
+                                                <div class="rounded border p-2.5 text-xs space-y-1.5" style="border-color: var(--taller-border);">
+                                                    <div class="flex items-center justify-between gap-2">
+                                                        <span class="font-semibold text-zinc-100">{{ $nombreSrvReal }}</span>
+                                                        <span class="font-mono font-semibold" style="color: var(--taller-accent);">${{ number_format($precioSrv, 2) }}</span>
                                                     </div>
-                                                @endforeach
-                                            </div>
+                                                    @if($motivoSrv !== '')
+                                                        <p class="text-[11px]" style="color: var(--taller-muted);">Motivo del técnico: {{ $motivoSrv }}</p>
+                                                    @endif
+                                                    <div class="flex items-center gap-4 pt-1">
+                                                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                                                            <input type="radio" name="decisiones_servicios[{{ $idxSrv }}]" value="aceptar" {{ $estPrevSrv !== 'rechazado' ? 'checked' : '' }}>
+                                                            <span>Aceptar</span>
+                                                        </label>
+                                                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                                                            <input type="radio" name="decisiones_servicios[{{ $idxSrv }}]" value="rechazar" {{ $estPrevSrv === 'rechazado' ? 'checked' : '' }}>
+                                                            <span>Rechazar</span>
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                            @endforeach
                                         @endif
-                                        <button type="submit" class="px-4 py-2 rounded-lg font-semibold" style="background-color: var(--taller-accent); color: #09090b;">
+
+                                        @if(count($artsCotPortal) > 0)
+                                            <p class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 pt-1">Artículos y accesorios sugeridos (elige uno, varios o rechaza)</p>
+                                            @foreach($artsCotPortal as $aIdx => $artItem)
+                                                @php
+                                                    $artId = (int) ($artItem['producto_id'] ?? $aIdx);
+                                                    $artNom = (string) ($artItem['nombre'] ?? ('Artículo #' . ($aIdx + 1)));
+                                                    $artCant = max(1, (int) ($artItem['cantidad'] ?? 1));
+                                                    $artPrecio = (float) ($artItem['precio'] ?? 0);
+                                                    $artSub = isset($artItem['subtotal']) ? (float) $artItem['subtotal'] : ($artPrecio * $artCant);
+                                                    $artMot = (string) ($artItem['motivo'] ?? '');
+                                                    $estPrevArt = (string) ($artItem['estado'] ?? 'rechazar');
+                                                @endphp
+                                                <div class="rounded border p-2.5 text-xs space-y-1.5" style="border-color: var(--taller-border);">
+                                                    <div class="flex items-center justify-between gap-2">
+                                                        <span class="font-semibold text-zinc-100">{{ $artNom }} <span class="font-mono text-[11px] text-zinc-400">(x{{ $artCant }})</span></span>
+                                                        <span class="font-mono font-semibold" style="color: var(--taller-accent);">${{ number_format($artSub, 2) }}</span>
+                                                    </div>
+                                                    @if($artMot !== '')
+                                                        <p class="text-[11px]" style="color: var(--taller-muted);">Motivo del técnico: {{ $artMot }}</p>
+                                                    @endif
+                                                    <div class="flex items-center gap-4 pt-1">
+                                                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                                                            <input type="radio" name="decisiones_articulos[{{ $artId }}]" value="aceptar" {{ $estPrevArt === 'aceptado' ? 'checked' : '' }}>
+                                                            <span>Aceptar</span>
+                                                        </label>
+                                                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                                                            <input type="radio" name="decisiones_articulos[{{ $artId }}]" value="rechazar" {{ $estPrevArt !== 'aceptado' ? 'checked' : '' }}>
+                                                            <span>Rechazar</span>
+                                                        </label>
+                                                    </div>
+                                                </div>
+                                            @endforeach
+                                        @endif
+
+                                        <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white cursor-pointer" style="background: var(--taller-primary);">
                                             Confirmar respuesta de cotización
                                         </button>
                                     </form>
@@ -445,61 +533,75 @@
                 <p class="text-xs" style="color: var(--taller-muted);">Todavía no has registrado equipos.</p>
             @endif
         </section>
-    </main>
-    <script>
-        (function () {
-            if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            if ('ontouchstart' in window || navigator.maxTouchPoints > 0) return;
-            let current = window.scrollY;
-            let desired = current;
-            let rafId = null;
-            const ease = 0.065;
 
-            function step() {
-                const actual = window.scrollY;
-                if (Math.abs(actual - current) > 3) { current = actual; desired = actual; }
-                const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-                desired = Math.max(0, Math.min(maxScroll, desired));
-                current += (desired - current) * ease;
-                if (Math.abs(desired - current) < 0.35) {
-                    window.scrollTo(0, Math.round(desired));
-                    rafId = null;
-                    return;
-                }
-                window.scrollTo(0, current);
-                rafId = window.requestAnimationFrame(step);
-            }
-
-            document.addEventListener('wheel', function (e) {
-                if (e.ctrlKey || e.metaKey || e.altKey) return;
-                if (e.target && e.target.closest('input[type="range"], textarea, select')) return;
-                const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-                if (maxScroll <= 2) return;
-                e.preventDefault();
-                if (rafId === null) { current = window.scrollY; desired = current; }
-                desired = Math.max(0, Math.min(maxScroll, desired + (e.deltaY * 0.85)));
-                if (rafId === null) rafId = window.requestAnimationFrame(step);
-            }, { passive: false });
-        })();
-    </script>
+</div>
+</main>
 </body>
 </html>
 
-        <script>
-            (function () {
-                const selEq = document.getElementById('equipoRegistradoSelect');
-                if (!selEq) return;
-                const formRep = selEq.closest('form');
-                if (!formRep) return;
-                const selTipo = formRep.querySelector('select[name="tipo_equipo"]');
-                const inpMarca = formRep.querySelector('input[name="marca"]');
-                const inpModelo = formRep.querySelector('input[name="modelo"]');
-                selEq.addEventListener('change', function () {
-                    if (!selEq.value) return;
-                    const partes = selEq.value.split('|');
-                    if (selTipo && partes[0]) selTipo.value = partes[0];
-                    if (inpMarca && partes[1] !== undefined) inpMarca.value = partes[1];
-                    if (inpModelo && partes[2] !== undefined) inpModelo.value = partes[2];
-                });
-            })();
-        </script>
+
+
+
+<script>
+function cambiarPestanaCliente(tab) {
+    const esEquipos = tab === 'equipos';
+    const pEq = document.getElementById('panelClienteEquipos');
+    const pSol = document.getElementById('panelClienteSolicitud');
+    const bEq = document.getElementById('tabBtnClienteEquipos');
+    const bSol = document.getElementById('tabBtnClienteSolicitud');
+
+    if (pEq) pEq.classList.toggle('hidden', !esEquipos);
+    if (pSol) pSol.classList.toggle('hidden', esEquipos);
+
+    if (bEq) {
+        bEq.style.background = esEquipos ? 'var(--taller-primary)' : '';
+        bEq.classList.toggle('taller-surface', !esEquipos);
+        bEq.classList.toggle('text-zinc-300', !esEquipos);
+        bEq.classList.toggle('text-white', esEquipos);
+    }
+    if (bSol) {
+        bSol.style.background = !esEquipos ? 'var(--taller-primary)' : '';
+        bSol.classList.toggle('taller-surface', esEquipos);
+        bSol.classList.toggle('text-zinc-300', esEquipos);
+        bSol.classList.toggle('text-white', !esEquipos);
+    }
+}
+</script>
+
+<script>
+function filtrarEstadoLiteralPortal(estadoSeleccionado) {
+    const objetivo = (estadoSeleccionado || '').trim().toLowerCase();
+
+    const sel = document.getElementById('selectEstadoLiteralPortal');
+    if (sel && sel.value.trim().toLowerCase() !== objetivo) {
+        sel.value = estadoSeleccionado || '';
+    }
+
+    document.querySelectorAll('.subtab-estado-literal').forEach(btn => {
+        const valBtn = (btn.getAttribute('data-estado-literal-btn') || '').trim().toLowerCase();
+        const activa = valBtn === objetivo;
+        btn.style.background = activa ? 'var(--taller-primary)' : '';
+        btn.classList.toggle('taller-surface', !activa);
+        btn.classList.toggle('text-zinc-300', !activa);
+        btn.classList.toggle('text-white', activa);
+    });
+
+    const panelEq = document.getElementById('panelClienteEquipos');
+    if (!panelEq) return;
+
+    panelEq.querySelectorAll('[data-estado-literal]').forEach(el => {
+        const estadoActual = (el.getAttribute('data-estado-literal') || '').trim().toLowerCase();
+        const coincide = objetivo === '' || estadoActual === objetivo;
+        el.style.display = coincide ? '' : 'none';
+    });
+}
+
+document.addEventListener('click', function (e) {
+    const btn = e.target.closest('.subtab-estado-literal');
+    if (!btn) return;
+    const val = btn.getAttribute('data-estado-literal-btn') || '';
+    if (typeof filtrarEstadoLiteralPortal === 'function') {
+        filtrarEstadoLiteralPortal(val);
+    }
+});
+</script>

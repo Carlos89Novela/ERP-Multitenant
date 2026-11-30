@@ -11,6 +11,7 @@ require_once __DIR__ . '/../middleware/AutenticadoTaller.php';
 require_once __DIR__ . '/../controllers/LoginTallerController.php';
 require_once __DIR__ . '/../controllers/DashboardTallerController.php';
 require_once __DIR__ . '/../controllers/OrdenesTallerController.php';
+require_once __DIR__ . '/../controllers/PosTallerController.php';
 require_once __DIR__ . '/../controllers/CambioPasswordTemporalTallerController.php';
 require_once __DIR__ . '/../controllers/CorreosSucursalTallerController.php';
 $traitReparacion = __DIR__ . '/../models/UsaConexionTallerReparacion.php';
@@ -34,6 +35,7 @@ use Giros\ReparacionComputadoras\Controllers\InventarioTallerController;
 use Giros\ReparacionComputadoras\Controllers\CorreosSucursalTallerController;
 use Giros\ReparacionComputadoras\Controllers\CambioPasswordTemporalTallerController;
 use Giros\ReparacionComputadoras\Controllers\OrdenesTallerController;
+use Giros\ReparacionComputadoras\Controllers\PosTallerController;
 use Giros\ReparacionComputadoras\Controllers\LoginTallerController;
 use Giros\ReparacionComputadoras\Controllers\PublicaTallerController;
 use Giros\ReparacionComputadoras\Middleware\AutenticadoTaller;
@@ -51,6 +53,12 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
             ->name('taller.computadoras.dashboard');
         Route::get('/ordenes', [OrdenesTallerController::class, 'index'])
             ->name('taller.computadoras.ordenes');
+        Route::get('/pos', [PosTallerController::class, 'index'])
+            ->name('taller.computadoras.pos');
+        Route::post('/pos', [PosTallerController::class, 'store'])
+            ->name('taller.computadoras.pos.store');
+        Route::post('/pos/ordenes/{folio}/recibir', [PosTallerController::class, 'recibirOrden'])
+            ->name('taller.computadoras.pos.ordenes.recibir');
         Route::get('/ordenes/{folio}', [OrdenesTallerController::class, 'ver'])
             ->name('taller.computadoras.ordenes.ver');
         Route::post('/ordenes/{folio}/actualizar', [OrdenesTallerController::class, 'actualizar'])
@@ -141,3 +149,9 @@ Route::middleware(['web', AutenticadoTaller::class])->prefix('giros/reparacion-c
 });
 
 require_once __DIR__ . '/inventario.php';
+
+Route::middleware(['web', AutenticadoTaller::class])->prefix('giros/reparacion-computadoras')->group(function () {
+    Route::post('/autogestion/descuentos-pos', [AutogestionTallerController::class, 'guardarReglasDescuentoPos'])->name('taller.computadoras.autogestion.descuentos.pos.store');
+    Route::match(['put', 'patch'], '/autogestion/combos-pos/{comboId}', [AutogestionTallerController::class, 'actualizarComboPos'])->name('taller.computadoras.autogestion.combos.pos.update');
+    Route::delete('/autogestion/combos-pos/{comboId}', [AutogestionTallerController::class, 'eliminarComboPos'])->name('taller.computadoras.autogestion.combos.pos.destroy');
+});

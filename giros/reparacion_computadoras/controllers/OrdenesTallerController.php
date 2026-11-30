@@ -186,12 +186,73 @@ class OrdenesTallerController extends Controller
             }
         } catch (\Throwable $e) {
         }
-return view('taller_computadoras::orden_detalle', [
+        $productosInventario = [];
+        try {
+            $dbCfg = config('database.connections.mysql', []);
+            $dbCfg['database'] = 'erp_reparacion_computadoras';
+            config(['database.connections.taller_rep_db' => $dbCfg]);
+            \Illuminate\Support\Facades\DB::purge('taller_rep_db');
+            $connTaller = \Illuminate\Support\Facades\DB::connection('taller_rep_db');
+
+            $stockPorProd = [];
+            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('existencias_almacen_taller')) {
+                foreach ($connTaller->table('existencias_almacen_taller')->get() as $ex) {
+                    $pid = (int) ($ex->producto_id ?? 0);
+                    $disp = max(0.0, (float) ($ex->cantidad_actual ?? 0) - (float) ($ex->cantidad_reservada ?? 0));
+                    $stockPorProd[$pid] = ($stockPorProd[$pid] ?? 0.0) + $disp;
+                }
+            }
+
+            $catsPorId = [];
+            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('categorias_taller')) {
+                foreach ($connTaller->table('categorias_taller')->get() as $c) {
+                    $catsPorId[(int) ($c->id ?? 0)] = (string) ($c->nombre ?? 'General');
+                }
+            }
+
+            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('productos_taller')) {
+                $qProds = $connTaller->table('productos_taller')->where('activo', 1);
+                if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasColumn('productos_taller', 'empresa_id')) {
+                    $qProds->where('empresa_id', (int) $usuario->empresa_id);
+                }
+                foreach ($qProds->orderBy('nombre')->get() as $pr) {
+                    $pid = (int) $pr->id;
+                    $catId = (int) ($pr->categoria_id ?? 0);
+                    $catNom = trim((string) ($catsPorId[$catId] ?? ''));
+                    if ($catNom === '') {
+                        $nomLower = mb_strtolower((string) ($pr->nombre ?? ''));
+                        if (str_contains($nomLower, 'ram') || str_contains($nomLower, 'ddr')) {
+                            $catNom = 'Memorias RAM';
+                        } elseif (str_contains($nomLower, 'ssd') || str_contains($nomLower, 'hdd') || str_contains($nomLower, 'disco') || str_contains($nomLower, 'nvme')) {
+                            $catNom = 'Discos Duros y Almacenamiento';
+                        } elseif (str_contains($nomLower, 'cargador') || str_contains($nomLower, 'bater') || str_contains($nomLower, 'pasta') || str_contains($nomLower, 'cooler') || str_contains($nomLower, 'ventilador')) {
+                            $catNom = 'Energía, Enfriamiento y Accesorios';
+                        } elseif (str_contains($nomLower, 'pantalla') || str_contains($nomLower, 'display') || str_contains($nomLower, 'lcd')) {
+                            $catNom = 'Pantallas y Display';
+                        } else {
+                            $catNom = 'General / Otros';
+                        }
+                    }
+                    $productosInventario[] = [
+                        'id' => $pid,
+                        'sku' => (string) ($pr->sku ?? ''),
+                        'nombre' => (string) ($pr->nombre ?? ''),
+                        'categoria' => $catNom,
+                        'precio_venta' => round((float) ($pr->precio_venta ?? 0), 2),
+                        'stock_disponible' => round((float) ($stockPorProd[$pid] ?? 0), 2),
+                    ];
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return view('taller_computadoras::orden_detalle', [
             'configInternas' => $configInternas,
             'usuario' => $usuario,
             'empresa' => $empresa,
             'orden' => $orden,
             'equipoTrabajo' => $equipoTrabajo,
+            'productosInventario' => $productosInventario,
         ]);
     }
 
@@ -348,10 +409,11 @@ foreach ($lista as &$ord) {
             }
 
             $encontrada = true;
-            $rawAsig = $request->input('asignado_a_id', $datos['asignado_a_id'] ?? null);
-            $nuevoAsigId = ($rawAsig !== null && $rawAsig !== '') ? (int) $rawAsig : null;
-            $asigActualId = (isset($ord['asignado_a_id']) && $ord['asignado_a_id'] !== '') ? (int) $ord['asignado_a_id'] : null;
-            if ($nuevoAsigId !== $asigActualId || $request->has('asignado_a_id')) {
+            if ($request->exists('asignado_a_id') || $request->boolean('solo_asignacion')) {
+                $rawAsig = $request->input('asignado_a_id');
+                $nuevoAsigId = ($rawAsig !== null && $rawAsig !== '') ? (int) $rawAsig : null;
+                $asigActualId = (isset($ord['asignado_a_id']) && $ord['asignado_a_id'] !== '') ? (int) $ord['asignado_a_id'] : null;
+                if ($nuevoAsigId !== $asigActualId || $request->boolean('solo_asignacion')) {
                 $ord['asignado_a_id'] = $nuevoAsigId;
                 $nomAsig = null;
                 $rolAsig = null;
@@ -378,7 +440,8 @@ foreach ($lista as &$ord) {
                     file_put_contents($archivoPrincipal, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                     return back()->with('status', 'Responsable actualizado: ' . ($nomAsig ?: 'Sin asignar') . '.');
                 }
-                $huboCambios = true;
+                    $huboCambios = true;
+                }
             }
             $estadoActual = (string) ($ord['estado'] ?? 'Recepción');
             $estadoActualNorm = mb_strtolower(trim($estadoActual));
@@ -400,7 +463,7 @@ foreach ($lista as &$ord) {
                 : ($ord['costo_estimado'] ?? null);
 
             $esListo = str_contains($estadoNuevoNorm, 'listo') || str_contains($estadoNuevoNorm, 'lista');
-            $esEntregado = str_contains($estadoNuevoNorm, 'entreg');
+            $esEntregado = ! $esListo && str_contains($estadoNuevoNorm, 'entreg');
             $esCancelada = str_contains($estadoNuevoNorm, 'cancel');
             $esReparacion = str_contains($estadoNuevoNorm, 'repar');
             $esEsperaAut = str_contains($estadoNuevoNorm, 'espera de autorizaci');
@@ -438,6 +501,10 @@ foreach ($lista as &$ord) {
             }
 
             if (($esReparacion || $esListo || $esEntregado) && isset($ord['autorizacion'])) {
+                $resCotNorm = mb_strtolower(trim((string) ($ord['cotizacion_resumen'] ?? '')));
+                if (str_starts_with($resCotNorm, 'aceptados:')) {
+                    $ord['autorizacion'] = 'Autorizada';
+                }
                 $autNorm = mb_strtolower(trim((string) $ord['autorizacion']));
                 if (in_array($autNorm, ['rechazada', 'rechazado', 'pendiente'], true)) {
                     $errorRegla = 'La orden requiere autorización vigente del cliente antes de pasar a "' . $estadoNuevo . '" (estado de autorización: ' . $ord['autorizacion'] . ').';
@@ -481,6 +548,45 @@ foreach ($lista as &$ord) {
             }
             $motivosPrev = is_array($ord['motivos_servicios_sugeridos'] ?? null) ? $ord['motivos_servicios_sugeridos'] : [];
             $cambioSugeridos = ($sugeridosSel !== $sugeridosPrev) || ($motivosLimpios !== $motivosPrev);
+            $articulosSelRaw = is_array($request->input('articulos_sugeridos')) ? $request->input('articulos_sugeridos') : [];
+            $motivosArtRaw = is_array($request->input('motivos_articulos_sugeridos')) ? $request->input('motivos_articulos_sugeridos') : [];
+            $articulosLimpios = [];
+            $totalArticulosSugeridos = 0.0;
+
+            foreach ($articulosSelRaw as $kArt => $valArt) {
+                if (! $valArt) {
+                    continue;
+                }
+                $partes = explode('|', (string) $valArt);
+                $artId = (int) ($partes[0] ?? $kArt);
+                $artNom = trim((string) ($partes[1] ?? 'Artículo de inventario'));
+                $artPrecio = round((float) ($partes[2] ?? 0), 2);
+                $artCant = max(1, (int) ($request->input("cant_articulo_{$artId}", 1)));
+                $artMot = trim((string) ($motivosArtRaw[$artId] ?? ''));
+                $subArt = round($artPrecio * $artCant, 2);
+
+                if ($artNom !== '') {
+                    $articulosLimpios[] = [
+                        'producto_id' => $artId,
+                        'nombre' => $artNom,
+                        'precio' => $artPrecio,
+                        'cantidad' => $artCant,
+                        'subtotal' => $subArt,
+                        'motivo' => $artMot,
+                    ];
+                    $totalArticulosSugeridos = round($totalArticulosSugeridos + $subArt, 2);
+                }
+            }
+
+            $articulosPrev = is_array($ord['articulos_sugeridos'] ?? null) ? $ord['articulos_sugeridos'] : [];
+            if ($articulosLimpios !== $articulosPrev) {
+                $ord['articulos_sugeridos'] = $articulosLimpios;
+                $huboCambios = true;
+            }
+            if ($totalArticulosSugeridos > 0 && ($costoNuevo === null || (float) $costoNuevo <= 0)) {
+                $costoNuevo = $totalArticulosSugeridos;
+                $cambioCosto = true;
+            }
 
             if ($cambioSugeridos) {
                 $ord['servicios_sugeridos'] = $sugeridosSel;

@@ -16,6 +16,7 @@ class ClienteTallerController extends Controller
     public const SESSION_EMPRESA_KEY = 'taller_computadoras_cliente_empresa_id';
 
     public const ESTADOS = [
+        'Pendiente de recepción' => 'Pendiente de recepción',
         'Recepción' => 'Recepción',
         'Diagnóstico' => 'Diagnóstico',
         'En reparación' => 'En reparación',
@@ -338,12 +339,12 @@ class ClienteTallerController extends Controller
             'serie' => $serieLimpia,
             'servicio' => $servicioElegido,
             'falla' => $fallaTexto,
-            'estado' => 'Recepción',
-            'diagnostico' => 'Pendiente de revisión técnica en taller.',
+            'estado' => 'Pendiente de recepción',
+            'diagnostico' => 'Equipo pendiente de recepción física en mostrador.',
             'costo_estimado' => null,
             'actualizado_en' => $ahora,
             'historial' => [[
-                'estado' => 'Recepción',
+                'estado' => 'Pendiente de recepción',
                 'nota' => 'Orden generada por el cliente. Detalle: ' . $fallaTexto,
                 'fecha' => $ahora,
             ]],
@@ -352,124 +353,139 @@ class ClienteTallerController extends Controller
         $this->guardarOrdenes($empresaId, $ordenes);
 
         return redirect()->route('taller.computadoras.cliente.portal')
-            ->with('status', 'Equipo "' . $nombreEquipo . '" registrado y orden ' . $folio . ' creada en estado Recepción.');
+            ->with('status', 'Equipo "' . $nombreEquipo . '" registrado y orden ' . $folio . ' reservada en estado Pendiente de recepción. Preséntate en mostrador con tu equipo para ingresarlo a taller.');
     }
     public function autorizarOrden(Request $request, string $ordenId): RedirectResponse
     {
         $empresa = $this->resolverEmpresa();
         $empresaId = (int) $empresa->id;
         $cliente = $this->clienteActual($request, $empresaId);
+
         if (! $cliente) {
-            return redirect()->route('taller.computadoras.cliente.login');
+            return redirect()->route('taller.computadoras.cliente.acceso', ['modo' => 'login']);
         }
 
-        $decisiones = (array) $request->input('decisiones_servicios', []);
+        $decisionesSrv = is_array($request->input('decisiones_servicios')) ? $request->input('decisiones_servicios') : [];
+        $decisionesArt = is_array($request->input('decisiones_articulos')) ? $request->input('decisiones_articulos') : [];
+
         $ordenes = $this->cargarOrdenes($empresaId);
-        $actualizada = false;
-        $mensajeEstado = 'Reparación autorizada.';
+        $encontrada = false;
+        $ahora = now()->format('Y-m-d H:i');
 
         foreach ($ordenes as &$ord) {
-            if (($ord['id'] ?? '') === $ordenId && ($ord['cliente_id'] ?? '') === $cliente['id']) {
-                if (($ord['estado'] ?? '') === 'En espera de autorización') {
-                    $ahora = now()->format('Y-m-d H:i');
-                    $itemsCot = is_array($ord['cotizacion_items'] ?? null) ? $ord['cotizacion_items'] : [];
-                    $sugeridos = is_array($ord['servicios_sugeridos'] ?? null) ? $ord['servicios_sugeridos'] : [];
-
-                    if (empty($itemsCot) && ! empty($sugeridos)) {
-                        foreach ($sugeridos as $srvLbl) {
-                            $pr = 0.0;
-                            if (preg_match('/\(\$([0-9]+(?:\.[0-9]{1,2})?)\)/', (string) $srvLbl, $mP)) {
-                                $pr = (float) $mP[1];
-                            }
-                            $itemsCot[] = [
-                                'servicio' => (string) $srvLbl,
-                                'precio' => $pr,
-                                'motivo' => (string) ($ord['motivos_servicios_sugeridos'][$srvLbl] ?? ''),
-                                'decision' => 'pendiente',
-                            ];
-                        }
-                    }
-
-                    if (! empty($itemsCot)) {
-                        $aceptados = [];
-                        $rechazados = [];
-                        $totalAceptado = 0.0;
-
-                        foreach ($itemsCot as $idx => &$it) {
-                            $srvNombre = (string) ($it['servicio'] ?? '');
-                            $dec = strtolower(trim((string) ($decisiones[$idx] ?? $decisiones[$srvNombre] ?? 'aceptar')));
-                            if (str_starts_with($dec, 'rechaz')) {
-                                $it['decision'] = 'rechazada';
-                                $rechazados[] = $srvNombre;
-                            } else {
-                                $it['decision'] = 'aceptada';
-                                $aceptados[] = $srvNombre;
-                                $totalAceptado += (float) ($it['precio'] ?? 0);
-                            }
-                        }
-                        unset($it);
-
-                        $ord['cotizacion_items'] = $itemsCot;
-                        $ord['servicios_aceptados'] = $aceptados;
-                        $ord['servicios_rechazados'] = $rechazados;
-                        $ord['actualizado_en'] = $ahora;
-
-                        if (count($aceptados) === 0) {
-                            // Rechazo total de servicios: NO se cancela automaticamente la orden; queda para retiro en mostrador
-                            $ord['autorizacion'] = 'Rechazada';
-                            $ord['estado'] = 'Listo para entrega';
-                            $ord['costo_estimado'] = 0.0;
-                            $ord['cotizacion_resumen'] = 'Cliente rechazó todos los servicios sugeridos. Equipo listo para retiro/entrega en mostrador (cancelación y liberación por mostrador).';
-                            $mensajeEstado = 'Rechazaste los servicios sugeridos. La orden no se cancela automáticamente: el equipo queda disponible para retiro/entrega en mostrador.';
-                            $ord['historial'][] = [
-                                'estado' => $ord['estado'],
-                                'nota' => 'Cliente rechazó todos los servicios sugeridos (' . implode(', ', $rechazados) . '). Equipo disponible para retiro en mostrador; cancelación y liberación a cargo de mostrador.',
-                                'fecha' => $ahora,
-                            ];
-                        } else {
-                            // Al menos un servicio aceptado (parcial o total)
-                            $ord['autorizacion'] = 'Autorizada';
-                            $ord['fecha_autorizacion'] = $ahora;
-                            $ord['estado'] = 'En reparación';
-                            $ord['costo_estimado'] = round($totalAceptado, 2);
-                            $ord['cotizacion_resumen'] = 'Aceptados: ' . implode(', ', $aceptados)
-                                . (! empty($rechazados) ? ' | Rechazados: ' . implode(', ', $rechazados) : '');
-                            $mensajeEstado = count($rechazados) > 0
-                                ? 'Cotización respondida parcialmente: se autorizaron los servicios aceptados y se descartaron los rechazados.'
-                                : 'Cotización autorizada. Continúa la reparación con los servicios seleccionados.';
-                            $ord['historial'][] = [
-                                'estado' => 'En reparación',
-                                'nota' => 'Decisión del cliente — Aceptados: ' . implode(', ', $aceptados)
-                                    . (! empty($rechazados) ? ' · Rechazados: ' . implode(', ', $rechazados) : '')
-                                    . ' (Total autorizado: $' . number_format($totalAceptado, 2) . ').',
-                                'fecha' => $ahora,
-                            ];
-                        }
-                        $actualizada = true;
-                    } else {
-                        $ord['estado'] = 'En reparación';
-                        $ord['autorizacion'] = 'Autorizada';
-                        $ord['fecha_autorizacion'] = $ahora;
-                        $ord['actualizado_en'] = $ahora;
-                        $ord['historial'][] = [
-                            'estado' => 'En reparación',
-                            'nota' => 'Autorizado por el cliente. Continúa la reparación.',
-                            'fecha' => $ahora,
-                        ];
-                        $actualizada = true;
-                    }
-                }
-                break;
+            $idMatch = (string) ($ord['folio'] ?? '') === $ordenId || (string) ($ord['id'] ?? '') === $ordenId;
+            if (! $idMatch) {
+                continue;
             }
+            if ((int) ($ord['cliente_id'] ?? 0) !== (int) $cliente['id'] &&
+                strcasecmp((string) ($ord['cliente_correo'] ?? ''), (string) ($cliente['correo'] ?? '')) !== 0) {
+                continue;
+            }
+
+            $encontrada = true;
+            $itemsCot = is_array($ord['cotizacion_items'] ?? null) ? $ord['cotizacion_items'] : [];
+            $sugeridos = is_array($ord['servicios_sugeridos'] ?? null) ? $ord['servicios_sugeridos'] : [];
+            $articulosSug = is_array($ord['articulos_sugeridos'] ?? null) ? $ord['articulos_sugeridos'] : [];
+
+            if (empty($itemsCot) && ! empty($sugeridos)) {
+                foreach ($sugeridos as $srvLbl) {
+                    $itemsCot[] = [
+                        'servicio' => (string) $srvLbl,
+                        'precio' => (float) ($ord['costo_estimado'] ?? 0),
+                        'motivo' => (string) ($ord['motivos_servicios_sugeridos'][$srvLbl] ?? ''),
+                        'estado' => 'pendiente',
+                    ];
+                }
+            }
+
+            $aceptados = [];
+            $rechazados = [];
+            $totalAceptado = 0.0;
+
+            foreach ($itemsCot as $idx => &$it) {
+                $srvNombre = (string) ($it['servicio'] ?? ('Servicio #' . ($idx + 1)));
+                $precio = round((float) ($it['precio'] ?? 0), 2);
+                $dec = strtolower(trim((string) ($decisionesSrv[$idx] ?? $decisionesSrv[$srvNombre] ?? 'aceptar')));
+                if (! in_array($dec, ['aceptar', 'rechazar'], true)) {
+                    $dec = 'aceptar';
+                }
+                $it['estado'] = $dec === 'aceptar' ? 'aceptado' : 'rechazado';
+                if ($dec === 'aceptar') {
+                    $aceptados[] = $srvNombre . ' ($' . number_format($precio, 2) . ')';
+                    $totalAceptado = round($totalAceptado + $precio, 2);
+                } else {
+                    $rechazados[] = $srvNombre . ' ($' . number_format($precio, 2) . ')';
+                }
+            }
+            unset($it);
+
+            foreach ($articulosSug as $aIdx => &$art) {
+                $artId = (int) ($art['producto_id'] ?? $aIdx);
+                $artNombre = (string) ($art['nombre'] ?? ('Artículo #' . ($aIdx + 1)));
+                $artCant = max(1, (int) ($art['cantidad'] ?? 1));
+                $artPrecio = round((float) ($art['precio'] ?? 0), 2);
+                $artSub = isset($art['subtotal']) ? round((float) $art['subtotal'], 2) : round($artPrecio * $artCant, 2);
+
+                $decArt = strtolower(trim((string) ($decisionesArt[$artId] ?? $decisionesArt[$aIdx] ?? 'rechazar')));
+                if (! in_array($decArt, ['aceptar', 'rechazar'], true)) {
+                    $decArt = 'rechazar';
+                }
+                $art['estado'] = $decArt === 'aceptar' ? 'aceptado' : 'rechazado';
+                $etiquetaArt = $artNombre . ' x' . $artCant . ' ($' . number_format($artSub, 2) . ')';
+
+                if ($decArt === 'aceptar') {
+                    $aceptados[] = $etiquetaArt;
+                    $totalAceptado = round($totalAceptado + $artSub, 2);
+                } else {
+                    $rechazados[] = $etiquetaArt;
+                }
+            }
+            unset($art);
+
+            $ord['cotizacion_items'] = $itemsCot;
+            $ord['articulos_sugeridos'] = $articulosSug;
+            $ord['actualizado_en'] = $ahora;
+
+            if (count($aceptados) === 0) {
+                $ord['estado'] = 'Listo para entrega';
+                $ord['autorizacion'] = 'Rechazada';
+                $ord['fecha_autorizacion'] = $ahora;
+                $ord['estado_revision_cotizacion'] = 'Rechazada';
+                $ord['cotizacion_resumen'] = 'Cliente rechazó todos los servicios y artículos sugeridos. Equipo listo para retiro/entrega en mostrador.';
+                $ord['costo_estimado'] = 0.0;
+                $ord['historial'] = is_array($ord['historial'] ?? null) ? $ord['historial'] : [];
+                $ord['historial'][] = [
+                    'estado' => 'Listo para entrega',
+                    'nota' => 'Cliente rechazó los conceptos sugeridos' . (count($rechazados) ? ' (' . implode(', ', $rechazados) . ')' : '') . '. Se deja listo para entrega en mostrador.',
+                    'fecha' => $ahora,
+                ];
+            } else {
+                $ord['estado'] = 'En reparación';
+                $ord['autorizacion'] = 'Autorizada';
+                $ord['fecha_autorizacion'] = $ahora;
+                $ord['estado_revision_cotizacion'] = 'Aprobada';
+                $ord['costo_estimado'] = $totalAceptado;
+                $ord['cotizacion_resumen'] = 'Aceptados: ' . implode(', ', $aceptados)
+                    . (count($rechazados) ? ' | Rechazados: ' . implode(', ', $rechazados) : '');
+                $ord['historial'] = is_array($ord['historial'] ?? null) ? $ord['historial'] : [];
+                $ord['historial'][] = [
+                    'estado' => 'En reparación',
+                    'nota' => 'Decisión del cliente — ' . $ord['cotizacion_resumen'] . ' (Total autorizado: $' . number_format($totalAceptado, 2) . ').',
+                    'fecha' => $ahora,
+                ];
+            }
+            break;
         }
         unset($ord);
 
-        if ($actualizada) {
-            $this->guardarOrdenes($empresaId, $ordenes);
-
-            return back()->with('status', $mensajeEstado);
+        if (! $encontrada) {
+            return redirect()->route('taller.computadoras.cliente.portal')
+                ->with('error', 'No se encontró la orden indicada en tu cuenta.');
         }
 
-        return back()->with('error', 'No fue posible actualizar la autorización de la orden.');
+        $this->guardarOrdenes($empresaId, $ordenes);
+
+        return redirect()->route('taller.computadoras.cliente.portal')
+            ->with('success', 'Tu respuesta sobre la cotización fue registrada correctamente.');
     }
 }

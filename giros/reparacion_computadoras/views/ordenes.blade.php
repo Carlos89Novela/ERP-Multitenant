@@ -25,50 +25,7 @@
     </style>
 </head>
 <body class="min-h-screen md:h-screen md:overflow-hidden flex flex-col md:flex-row antialiased">
-    <aside class="w-full md:w-64 md:h-screen md:sticky md:top-0 shrink-0 border-b md:border-b-0 md:border-r p-5 flex flex-col justify-between overflow-y-auto" style="border-color: var(--taller-border); background-color: var(--taller-card);">
-        <div class="space-y-6">
-            <div class="flex items-center gap-3">
-                <div class="h-10 w-10 flex items-center justify-center rounded-lg text-lg font-bold" style="background-color: var(--taller-primary); color: #fff;">
-                    {{ $configInternas['icono_predeterminado'] ?? '💻' }}
-                </div>
-                <div>
-                    <p class="text-[10px] font-semibold uppercase tracking-wider" style="color: var(--taller-accent);">TALLER DE CÓMPUTO</p>
-                    <h2 class="text-sm font-bold leading-tight">{{ $empresa->nombre ?? 'Taller' }}</h2>
-                </div>
-            </div>
-
-            <nav class="space-y-1 text-sm">
-                <a href="{{ route('taller.computadoras.dashboard') }}" class="block px-3 py-2 rounded-lg hover:opacity-90" style="background-color: var(--taller-surface);">
-                    Dashboard
-                </a>
-                <a href="{{ route('taller.computadoras.ordenes') }}" class="block px-3 py-2 rounded-lg font-medium" style="background-color: var(--taller-primary); color: #fff;">
-                    Órdenes solicitadas
-                </a>
-                <a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'publica']) }}" class="block px-3 py-2 rounded-lg hover:opacity-90" style="background-color: var(--taller-surface);">
-                    Autogestión página pública
-                </a>
-                <a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'internas']) }}" class="block px-3 py-2 rounded-lg hover:opacity-90" style="background-color: var(--taller-surface);">
-                    Autogestión páginas internas
-                </a>
-                <a href="{{ route('taller.computadoras.publica') }}" target="_blank" class="block px-3 py-2 rounded-lg hover:opacity-90" style="background-color: var(--taller-surface);">
-                    Ver página pública
-                </a>
-            </nav>
-        </div>
-
-        <div class="pt-4 border-t space-y-3" style="border-color: var(--taller-border);">
-            <div class="text-xs">
-                <p class="font-semibold">{{ $usuario->name }}</p>
-                <p class="uppercase text-[10px]" style="color: var(--taller-accent);">{{ $usuario->rol_empresa }}</p>
-            </div>
-            <form method="POST" action="{{ route('taller.computadoras.logout') }}">
-                @csrf
-                <button type="submit" class="w-full py-2 px-3 text-xs font-medium taller-surface hover:opacity-90 text-left">
-                    Cerrar sesión
-                </button>
-            </form>
-        </div>
-    </aside>
+    @include('taller_computadoras::partials.sidebar_taller')
 
     <main class="flex-1 md:h-screen md:overflow-y-auto p-6 md:p-8 space-y-6">
         <header class="flex flex-wrap items-center justify-between gap-4">
@@ -173,15 +130,29 @@
                                 </p>
                             </a>
 
-                            <div class="flex items-center gap-3">
-                                @if(isset($orden['costo_estimado']) && $orden['costo_estimado'] !== null && $orden['costo_estimado'] !== '')
-                                    <span class="text-xs font-semibold px-2.5 py-1 rounded taller-surface">
-                                        ${{ number_format((float) $orden['costo_estimado'], 2) }}
-                                    </span>
+                            @php
+                                $fechaRegOrd = (string) ($orden['creado_en'] ?? ($orden['fecha_creacion'] ?? ($orden['created_at'] ?? ($orden['fecha'] ?? ''))));
+                                if ($fechaRegOrd === '' && !empty($orden['historial'][0]['fecha'])) {
+                                    $fechaRegOrd = (string) $orden['historial'][0]['fecha'];
+                                }
+                                if ($fechaRegOrd === '') {
+                                    $fechaRegOrd = (string) ($orden['actualizado_en'] ?? '');
+                                }
+                            @endphp
+                            <div class="flex flex-col items-end gap-1 shrink-0">
+                                @if($fechaRegOrd !== '')
+                                    <span class="text-[11px]" style="color: var(--taller-muted);">Registrada: {{ $fechaRegOrd }}</span>
                                 @endif
-                                <a href="{{ $urlDetalle }}" class="px-4 py-2 text-xs font-semibold rounded-lg" style="background-color: var(--taller-primary); color: #fff;">
-                                    Administrar / Seguir
-                                </a>
+                                <div class="flex items-center gap-3">
+                                    @if(isset($orden['costo_estimado']) && $orden['costo_estimado'] !== null && $orden['costo_estimado'] !== '')
+                                        <span class="text-xs font-semibold px-2.5 py-1 rounded taller-surface">
+                                            ${{ number_format((float) $orden['costo_estimado'], 2) }}
+                                        </span>
+                                    @endif
+                                    <a href="{{ $urlDetalle }}" class="px-4 py-2 text-xs font-semibold rounded-lg" style="background-color: var(--taller-primary); color: #fff;">
+                                        Administrar / Seguir
+                                    </a>
+                                </div>
                             </div>
                         </div>
 

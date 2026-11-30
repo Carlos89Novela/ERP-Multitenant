@@ -1,0 +1,1283 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>POS / Mostrador — {{ $empresa->nombre ?? 'Taller de Cómputo' }}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --taller-font: {{ $configInternas['fuente_familia'] ?? 'Inter, system-ui, -apple-system, sans-serif' }};
+            --taller-primary: {{ $configInternas['color_primario'] ?? '#161c6f' }};
+            --taller-accent: {{ $configInternas['color_acento'] ?? '#1fbbdb' }};
+            --taller-bg: {{ $configInternas['color_fondo'] ?? '#09090b' }};
+            --taller-card: {{ $configInternas['color_tarjeta'] ?? '#111115' }};
+            --taller-surface: #18181b;
+            --taller-text: #f4f4f5;
+            --taller-muted: #a1a1aa;
+            --taller-border: #27272a;
+            --taller-radius: 0.75rem;
+        }
+        body {
+            font-family: var(--taller-font);
+            background-color: var(--taller-bg);
+            color: var(--taller-text);
+        }
+        .taller-card {
+            background-color: var(--taller-card);
+            border: 1px solid var(--taller-border);
+            border-radius: var(--taller-radius);
+        }
+        .taller-surface {
+            background-color: var(--taller-surface);
+            border: 1px solid var(--taller-border);
+            border-radius: var(--taller-radius);
+        }
+        .taller-input {
+            background-color: var(--taller-surface);
+            border: 1px solid var(--taller-border);
+            border-radius: 0.5rem;
+            color: var(--taller-text);
+        }
+        @media print {
+            aside, .no-print { display: none !important; }
+            body { background: #fff !important; color: #000 !important; }
+            .taller-card, .taller-surface { background: #fff !important; color: #000 !important; border-color: #ccc !important; }
+        }
+    </style>
+</head>
+<body class="min-h-screen antialiased">
+<div class="min-h-screen flex flex-col md:flex-row">
+    @include('taller_computadoras::partials.sidebar_taller')
+
+    <main class="flex-1 min-w-0 p-4 md:p-6 space-y-5 overflow-y-auto">
+        @php
+            $cntPorRecibir = count($ordenesPendientesRecepcion ?? []);
+            $cntPorEntregar = count($ordenesListasParaEntrega ?? []);
+            $cntProductos = count($productos ?? []);
+        @endphp
+
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b pb-3" style="border-color: var(--taller-border);">
+            <div>
+                <p class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--taller-accent);">
+                    PUNTO DE VENTA Y CAJA — {{ $empresa->nombre ?? 'TALLER' }}
+                </p>
+                <h1 class="text-xl font-bold">POS / Mostrador</h1>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3 no-print">
+                <div class="flex items-center gap-2 text-xs">
+                    <span class="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
+                        Por recibir: <span id="badgeContadorRecibir">{{ $cntPorRecibir }}</span>
+                    </span>
+                    <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                        Por entregar: <span id="badgeContadorEntregar">{{ $cntPorEntregar }}</span>
+                    </span>
+                </div>
+
+                <form method="GET" action="{{ route('taller.computadoras.pos') }}" class="flex items-center gap-2">
+                    <label for="almacen_id_top" class="text-xs" style="color: var(--taller-muted);">Almacén:</label>
+                    <select id="almacen_id_top" name="almacen_id" onchange="this.form.submit()" class="taller-input px-3 py-1.5 text-xs">
+                        @forelse($almacenes as $alm)
+                            <option value="{{ $alm->id }}" {{ (int) $almacenSeleccionadoId === (int) $alm->id ? 'selected' : '' }}>
+                                {{ $alm->nombre }}{{ $alm->sucursal ? ' (' . $alm->sucursal->nombre . ')' : '' }}
+                            </option>
+                        @empty
+                            <option value="">Sin almacén físico activo</option>
+                        @endforelse
+                    </select>
+                </form>
+            </div>
+        </div>
+
+        @if (session('success'))
+            <div class="rounded-lg border border-emerald-500/50 bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2 no-print">
+                <span>{{ session('success') }}</span>
+                @if ($ventaActiva)
+                    <button type="button" onclick="window.print()" class="px-3 py-1 rounded bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500">
+                        Imprimir ticket {{ $ventaActiva->folio }}
+                    </button>
+                @endif
+            </div>
+        @endif
+
+        @if ($errors->any())
+            <div class="rounded-lg border border-rose-500/50 bg-rose-950/40 px-4 py-2.5 text-xs text-rose-200 space-y-1 no-print">
+                @foreach ($errors->all() as $err)
+                    <p>• {{ $err }}</p>
+                @endforeach
+            </div>
+        @endif
+
+        @if ($ventaActiva)
+            <section class="taller-card p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5" style="border-color: var(--taller-border);">
+                    <div>
+                        <span class="text-[11px] font-semibold uppercase" style="color: var(--taller-accent);">COMPROBANTE DE VENTA</span>
+                        <h2 class="text-base font-bold font-mono">{{ $ventaActiva->folio }}</h2>
+                        <p class="text-xs" style="color: var(--taller-muted);">
+                            Fecha: {{ $ventaActiva->vendido_at }} · Cliente: {{ $ventaActiva->cliente_nombre }} · Pago: {{ strtoupper($ventaActiva->metodo_pago) }}
+                            @if($ventaActiva->orden_folio) · Orden: {{ $ventaActiva->orden_folio }} @endif
+                            @if($ventaActiva->notas) <br><span class="text-zinc-300">{{ $ventaActiva->notas }}</span> @endif
+                        </p>
+                    </div>
+                    <div class="flex items-center gap-2 no-print">
+                        <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style="background-color: var(--taller-primary);">
+                            Imprimir
+                        </button>
+                        <a href="{{ route('taller.computadoras.pos', ['almacen_id' => $almacenSeleccionadoId]) }}" class="px-3 py-1.5 rounded-lg text-xs taller-surface">
+                            Cerrar ticket
+                        </a>
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-xs text-left">
+                        <thead>
+                            <tr class="border-b" style="border-color: var(--taller-border); color: var(--taller-muted);">
+                                <th class="py-1.5 pr-3">Concepto / SKU</th>
+                                <th class="py-1.5 px-3 text-right">Cant.</th>
+                                <th class="py-1.5 px-3 text-right">P. Unit.</th>
+                                <th class="py-1.5 pl-3 text-right">Subtotal</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($ventaActivaDetalles as $det)
+                                <tr class="border-b" style="border-color: var(--taller-border);">
+                                    <td class="py-1.5 pr-3">
+                                        <span class="font-mono text-[11px] px-1.5 py-0.5 rounded taller-surface mr-1">{{ $det->codigo_sku }}</span>
+                                        {{ $det->descripcion }}
+                                    </td>
+                                    <td class="py-1.5 px-3 text-right font-mono">{{ rtrim(rtrim(number_format((float)$det->cantidad, 4, '.', ''), '0'), '.') }}</td>
+                                    <td class="py-1.5 px-3 text-right font-mono">${{ number_format((float)$det->precio_unitario, 2) }}</td>
+                                    <td class="py-1.5 pl-3 text-right font-mono font-semibold">${{ number_format((float)$det->subtotal, 2) }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+                <div class="flex flex-wrap justify-end gap-6 pt-1 text-xs">
+                    <span>Subtotal: <strong class="font-mono">${{ number_format((float)$ventaActiva->subtotal, 2) }}</strong></span>
+                    @if((float)$ventaActiva->descuento > 0)
+                        <span>Descuento: <strong class="font-mono">-${{ number_format((float)$ventaActiva->descuento, 2) }}</strong></span>
+                    @endif
+                    <span>Total: <strong class="font-mono text-sm" style="color: var(--taller-accent);">${{ number_format((float)$ventaActiva->total, 2) }}</strong></span>
+                    @if((float)$ventaActiva->cambio > 0)
+                        <span>Cambio: <strong class="font-mono text-emerald-400">${{ number_format((float)$ventaActiva->cambio, 2) }}</strong></span>
+                    @endif
+                </div>
+            </section>
+        @endif
+
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-5 no-print items-start">
+            <section class="xl:col-span-7 taller-card p-4 space-y-4">
+                <div class="flex flex-wrap gap-2 border-b pb-3" style="border-color: var(--taller-border);" role="tablist">
+                    <button type="button" id="tabBtnProductos" onclick="cambiarPestanaMostrador('productos')"
+                            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 text-white"
+                            style="background-color: var(--taller-primary);">
+                        <span>Refacciones y productos</span>
+                        <span class="px-1.5 py-0.5 rounded-full text-[10px] bg-white/15 font-mono">{{ $cntProductos }}</span>
+                    </button>
+
+                    <button type="button" id="tabBtnRecibir" onclick="cambiarPestanaMostrador('recibir')"
+                            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 taller-surface text-zinc-300 hover:text-white">
+                        <span>Equipos por recibir</span>
+                        <span id="tabCntRecibir" class="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/20 text-amber-300">{{ $cntPorRecibir }}</span>
+                    </button>
+
+                    <button type="button" id="tabBtnEntregar" onclick="cambiarPestanaMostrador('entregar')"
+                            class="px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-2 taller-surface text-zinc-300 hover:text-white">
+                        <span>Equipos por Entregar</span>
+                        <span id="tabCntEntregar" class="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/20 text-emerald-300">{{ $cntPorEntregar }}</span>
+                    </button>
+                </div>
+
+                <div id="pestanaProductos" class="space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h2 class="text-sm font-bold">Catálogo disponible en almacén</h2>
+                        <input id="buscadorPos" type="text" placeholder="Buscar por nombre, SKU o categoría..." class="taller-input px-3 py-1.5 text-xs w-full sm:w-64" oninput="filtrarProductosPos()">
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5" id="gridProductosPos">
+                        @forelse($productos as $prod)
+                            <div class="pos-item-card taller-surface p-3 flex flex-col justify-between gap-2"
+                                 data-buscar="{{ mb_strtolower($prod['nombre'] . ' ' . $prod['sku'] . ' ' . $prod['categoria']) }}">
+                                <div>
+                                    <div class="flex items-center justify-between gap-1">
+                                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 truncate">{{ $prod['sku'] ?: 'SIN-SKU' }}</span>
+                                        <span class="text-[10px] font-mono shrink-0 {{ $prod['disponible'] > 0 ? 'text-emerald-400' : 'text-rose-400' }}">
+                                            Stock: {{ rtrim(rtrim(number_format($prod['disponible'], 4, '.', ''), '0'), '.') ?: '0' }}
+                                        </span>
+                                    </div>
+                                    <p class="font-semibold text-xs mt-1.5 leading-snug">{{ $prod['nombre'] }}</p>
+                                    <p class="text-[10px]" style="color: var(--taller-muted);">{{ $prod['categoria'] }}</p>
+                                </div>
+                                <div class="flex items-center justify-between pt-2 border-t gap-2" style="border-color: var(--taller-border);">
+                                    <span class="font-mono font-bold text-xs" style="color: var(--taller-accent);">${{ number_format($prod['precio_venta'], 2) }}</span>
+                                    <button type="button"
+                                            onclick='agregarProductoAlCarrito(@json($prod))'
+                                            {{ $prod['disponible'] <= 0 ? 'disabled' : '' }}
+                                            class="px-2.5 py-1 rounded text-[11px] font-semibold text-white transition {{ $prod['disponible'] > 0 ? 'hover:opacity-90' : 'opacity-40 cursor-not-allowed' }}"
+                                            style="background-color: var(--taller-primary);">
+                                        + Agregar
+                                    </button>
+                                </div>
+                            </div>
+                        @empty
+                            <p class="text-xs col-span-full py-6 text-center" style="color: var(--taller-muted);">No hay productos activos registrados en el catálogo.</p>
+                        @endforelse
+                    </div>
+
+                    <div class="pt-3 border-t space-y-2" style="border-color: var(--taller-border);">
+                        <h3 class="text-xs font-bold uppercase tracking-wider" style="color: var(--taller-muted);">Servicio técnico / cargo manual rápido</h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                            <input id="srvDescripcion" type="text" placeholder="Ej. Diagnóstico, limpieza interna, mano de obra..." class="taller-input px-3 py-1.5 text-xs sm:col-span-6">
+                            <input id="srvPrecio" type="number" step="0.01" min="0.01" placeholder="Precio ($)" class="taller-input px-3 py-1.5 text-xs sm:col-span-3">
+                            <button type="button" onclick="agregarServicioAlCarrito()" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white sm:col-span-3" style="background-color: var(--taller-surface); border: 1px solid var(--taller-accent);">
+                                + Servicio
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="pestanaRecibir" class="hidden space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="text-sm font-bold">Equipos pendientes de recibir en mostrador (<span id="cntListaRecibir">{{ $cntPorRecibir }}</span>)</h2>
+                            <p class="text-[11px]" style="color: var(--taller-muted);">Solicitudes reservadas que aún no ingresan físicamente al taller.</p>
+                        </div>
+                        <input id="buscarOrdenRecibir" type="text" placeholder="Buscar por # de orden, cliente o equipo..." class="taller-input px-3 py-1.5 text-xs w-full sm:w-64" oninput="filtrarOrdenesPestana('recibir')">
+                    </div>
+
+                    <div class="space-y-2.5" id="listaOrdenesRecibir">
+                        @forelse($ordenesPendientesRecepcion as $ordPend)
+                            @php
+                                $folPend = (string) ($ordPend['folio'] ?? '');
+                                $cliPend = (string) ($ordPend['cliente_nombre'] ?? 'Cliente');
+                                $eqPend = (string) ($ordPend['equipo_nombre'] ?? ($ordPend['equipo'] ?? 'Equipo'));
+                            @endphp
+                            <form method="POST" action="{{ route('taller.computadoras.pos.ordenes.recibir', ['folio' => $folPend]) }}"
+                                  class="orden-recibir-card taller-surface p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                  data-buscar="{{ mb_strtolower($folPend . ' ' . $cliPend . ' ' . $eqPend . ' ' . ($ordPend['servicio'] ?? '')) }}">
+                                @csrf
+                                <input type="hidden" name="almacen_id" value="{{ $almacenSeleccionadoId }}">
+                                <div class="space-y-1 min-w-0">
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">{{ $folPend }}</span>
+                                        <span class="text-xs font-semibold truncate">{{ $eqPend }}</span>
+                                    </div>
+                                    <p class="text-[11px]" style="color: var(--taller-muted);">
+                                        Cliente: <strong>{{ $cliPend }}</strong> · {{ $ordPend['servicio'] ?? 'General' }}
+                                    </p>
+                                </div>
+                                <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                                    <input type="text" name="notas_recepcion" placeholder="Notas físicas..." class="taller-input px-2.5 py-1.5 text-xs w-36">
+                                    <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-90" style="background-color: var(--taller-primary);">
+                                        Recibir a taller
+                                    </button>
+                                </div>
+                            </form>
+                        @empty
+                            <p class="text-xs py-6 text-center" style="color: var(--taller-muted);">No hay equipos pendientes de recibir en mostrador.</p>
+                        @endforelse
+                    </div>
+                </div>
+
+                <div id="pestanaEntregar" class="hidden space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="text-sm font-bold">Equipos listos para cobrar y entregar (<span id="cntListaEntregar">{{ $cntPorEntregar }}</span>)</h2>
+                            <p class="text-[11px]" style="color: var(--taller-muted);">Órdenes terminadas en taller listas para cobrar en caja y cerrar como entregadas.</p>
+                        </div>
+                        <input id="buscarOrdenEntregar" type="text" placeholder="Buscar por # de orden, cliente o equipo..." class="taller-input px-3 py-1.5 text-xs w-full sm:w-64" oninput="filtrarOrdenesPestana('entregar')">
+                    </div>
+
+                    <div class="space-y-2.5" id="listaOrdenesEntregar">
+                        @forelse($ordenesListasParaEntrega as $ordLista)
+                            @php
+                                $folLista = (string) ($ordLista['folio'] ?? '');
+                                $cliLista = (string) ($ordLista['cliente_nombre'] ?? 'Cliente');
+                                $eqLista = (string) ($ordLista['equipo_nombre'] ?? ($ordLista['equipo'] ?? 'Equipo'));
+                                $montoLista = (float) ($ordLista['costo_final'] ?? ($ordLista['costo_estimado'] ?? 0));
+                            @endphp
+                            <div class="orden-entregar-card taller-surface p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                 data-buscar="{{ mb_strtolower($folLista . ' ' . $cliLista . ' ' . $eqLista . ' ' . ($ordLista['servicio'] ?? '')) }}">
+                                <div class="space-y-1 min-w-0">
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300">{{ $folLista }}</span>
+                                        <span class="text-xs font-semibold truncate">{{ $eqLista }}</span>
+                                    </div>
+                                    <p class="text-[11px]" style="color: var(--taller-muted);">
+                                        Cliente: <strong>{{ $cliLista }}</strong> · {{ $ordLista['servicio'] ?? 'Reparación' }}
+                                    </p>
+                                </div>
+                                <div class="flex items-center gap-3 shrink-0">
+                                    <span class="font-mono text-sm font-bold" style="color: var(--taller-accent);">${{ number_format($montoLista, 2) }}</span>
+                                    @php
+    $desgloseLista = [];
+    $catalogoPosLista = is_array($productos ?? null) ? $productos : (is_object($productos ?? null) ? $productos->all() : []);
+    $buscarProdId = function (string $nombreArt) use ($catalogoPosLista): ?int {
+        $nBus = mb_strtolower(trim(preg_replace('/\s+x\d+$/i', '', $nombreArt) ?: $nombreArt));
+        if ($nBus === '') {
+            return null;
+        }
+        foreach ($catalogoPosLista as $pItem) {
+            $pNom = mb_strtolower(trim((string) (is_array($pItem) ? ($pItem['nombre'] ?? '') : ($pItem->nombre ?? ''))));
+            if ($pNom !== '' && ($pNom === $nBus || str_contains($pNom, $nBus) || str_contains($nBus, $pNom))) {
+                $pid = (int) (is_array($pItem) ? ($pItem['id'] ?? 0) : ($pItem->id ?? 0));
+                if ($pid > 0) {
+                    return $pid;
+                }
+            }
+        }
+        return null;
+    };
+
+    $resumenTexto = (string) ($ordLista['cotizacion_resumen'] ?? '');
+    $aceptadosDesdeResumen = [];
+    if ($resumenTexto !== '' && preg_match('/Aceptados:\s*([^|]+)/u', $resumenTexto, $mAcc)) {
+        $parteAcc = trim($mAcc[1]);
+        $partes = preg_split('/,\s*(?![^()]*\))/', $parteAcc) ?: [];
+        foreach ($partes as $pStr) {
+            $pStr = trim($pStr);
+            if ($pStr === '') {
+                continue;
+            }
+            $precioExtraido = null;
+            $nombreLimpio = $pStr;
+            // Extraer último ($monto) al final de la cadena (incluso si hay dos paréntesis seguidos)
+            while (preg_match('/^(.*?)\s*\(\$([0-9,\.]+)\)\s*$/u', $nombreLimpio, $mP)) {
+                if ($precioExtraido === null) {
+                    $precioExtraido = (float) str_replace(',', '', $mP[2]);
+                }
+                $nombreLimpio = trim($mP[1]);
+            }
+            $cantExtraida = 1;
+            if (preg_match('/\bx(\d+)\b/i', $nombreLimpio, $mC)) {
+                $cantExtraida = max(1, (int) $mC[1]);
+            }
+            $aceptadosDesdeResumen[] = [
+                'nombre' => $nombreLimpio,
+                'cantidad' => $cantExtraida,
+                'precio' => $precioExtraido,
+            ];
+        }
+    }
+
+    $tieneReparacionOArticulo = false;
+    foreach ($aceptadosDesdeResumen as $accItem) {
+        $nLow = mb_strtolower($accItem['nombre']);
+        $esDiag = str_contains($nLow, 'diagnóstico') || str_contains($nLow, 'diagnostico') || str_starts_with($nLow, 'servicio técnico sugerido') || str_starts_with($nLow, 'servicio tecnico sugerido');
+        if (! $esDiag) {
+            $tieneReparacionOArticulo = true;
+            break;
+        }
+    }
+
+    if (count($aceptadosDesdeResumen) > 0) {
+        foreach ($aceptadosDesdeResumen as $accItem) {
+            $nLow = mb_strtolower($accItem['nombre']);
+            $esDiag = str_contains($nLow, 'diagnóstico') || str_contains($nLow, 'diagnostico');
+            if ($esDiag && ($tieneReparacionOArticulo || $montoLista > 0)) {
+                continue;
+            }
+            $nomMostrar = $accItem['nombre'];
+            if (str_starts_with($nLow, 'servicio técnico sugerido') || str_starts_with($nLow, 'servicio tecnico sugerido')) {
+                $srvSugeridoReal = trim((string) ($ordLista['servicios_sugeridos'][0] ?? ''));
+                if ($srvSugeridoReal !== '' && stripos($srvSugeridoReal, 'diagnóstico') === false && stripos($srvSugeridoReal, 'diagnostico') === false) {
+                    $nomMostrar = $srvSugeridoReal;
+                } else {
+                    $nomMostrar = 'Servicio de reparación / actualización';
+                }
+            }
+            $pid = $buscarProdId($nomMostrar);
+            $cant = max(1, (int) $accItem['cantidad']);
+            $preUnit = $accItem['precio'] !== null ? round((float) $accItem['precio'] / $cant, 2) : round((float) $montoLista, 2);
+            $desgloseLista[] = [
+                'tipo' => $pid ? 'producto' : 'servicio',
+                'producto_id' => $pid,
+                'nombre' => $nomMostrar . ' (' . $folLista . ')',
+                'cantidad' => $cant,
+                'precio' => $preUnit,
+            ];
+        }
+    }
+
+    if (count($desgloseLista) === 0 && $montoLista > 0) {
+        $srvBaseNom = trim((string) ($ordLista['servicio'] ?? ''));
+        $esDiagBase = stripos($srvBaseNom, 'diagnóstico') !== false || stripos($srvBaseNom, 'diagnostico') !== false;
+        $nomFinal = (! $esDiagBase && $srvBaseNom !== '')
+            ? $srvBaseNom
+            : 'Servicio de reparación / actualización';
+        $desgloseLista[] = [
+            'tipo' => 'servicio',
+            'producto_id' => null,
+            'nombre' => $nomFinal . ' (' . $folLista . ')',
+            'cantidad' => 1,
+            'precio' => round((float) $montoLista, 2),
+        ];
+    }
+@endphp
+                                            <button type="button" onclick='cargarOrdenListaAlTicket(@json($folLista), @json($cliLista), @json($eqLista), {{ $montoLista }}, @json($desgloseLista))''
+                                            class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-90"
+                                            style="background-color: var(--taller-primary);">
+                                        Cobrar y entregar
+                                    </button>
+                                </div>
+                            </div>
+                        @empty
+                            <p class="text-xs py-6 text-center" style="color: var(--taller-muted);">No hay equipos listos para entrega pendientes de cobro.</p>
+                        @endforelse
+                    </div>
+                </div>
+            </section>
+
+            <section class="xl:col-span-5 taller-card p-4 space-y-3.5">
+                <form id="formCobroPos" method="POST" action="{{ route('taller.computadoras.pos.store') }}" class="space-y-3.5">
+                    @csrf
+                    <input type="hidden" name="almacen_id" id="posAlmacenId" value="{{ $almacenSeleccionadoId }}">
+                    <input type="hidden" name="items_json" id="posItemsJson" value="[]">
+
+                    <div class="flex items-center justify-between border-b pb-2.5" style="border-color: var(--taller-border);">
+                        <h2 class="text-sm font-bold">Ticket / Carrito</h2>
+                        <button type="button" onclick="limpiarCarritoPos()" class="text-xs text-rose-400 hover:underline">Limpiar</button>
+                    </div>
+
+                    <div id="listaCarritoPos" class="space-y-2 text-xs">
+                        <p id="carritoVacioMsg" class="py-4 text-center" style="color: var(--taller-muted);">El carrito está vacío. Selecciona un producto, servicio u orden.</p>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t text-xs" style="border-color: var(--taller-border);">
+                        <div>
+                            <label class="block mb-1" style="color: var(--taller-muted);">Cliente</label>
+                            <input type="text" name="cliente_nombre" value="{{ old('cliente_nombre', 'Cliente Mostrador') }}" class="taller-input w-full px-2.5 py-1.5">
+                        </div>
+                        <div>
+                            <label class="block mb-1" style="color: var(--taller-muted);">Teléfono (opcional)</label>
+                            <input type="text" name="cliente_telefono" value="{{ old('cliente_telefono') }}" placeholder="Ej. 6621234567" class="taller-input w-full px-2.5 py-1.5">
+                        </div>
+                        <div>
+                            <label class="block mb-1" style="color: var(--taller-muted);">Orden vinculada (opcional)</label>
+                            <select name="orden_folio" class="taller-input w-full px-2.5 py-1.5">
+                                <option value="">— Ninguna —</option>
+                                @foreach($ordenesDisponibles as $ord)
+                                    @php $fol = $ord['folio'] ?? ''; @endphp
+                                    @if($fol !== '')
+                                        <option value="{{ $fol }}">{{ $fol }} — {{ $ord['cliente_nombre'] ?? '' }}</option>
+                                    @endif
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block mb-1" style="color: var(--taller-muted);">Descuento ($)</label>
+                            <input type="number" step="0.01" min="0" name="descuento" id="posDescuento" value="0" oninput="recalcularTotalesPos()" class="taller-input w-full px-2.5 py-1.5 font-mono">
+                        </div>
+                    </div>
+
+                    {{-- Selector de método con reglas estrictas de máximo 2 partes --}}
+                    <div class="taller-surface p-3 space-y-2.5 text-xs">
+                        <div>
+                            <label class="block mb-1 font-bold text-zinc-200">Método de pago (SAT / CFDI)</label>
+                            <select name="modo_pago" id="posModoPago" onchange="cambiarModoPagoPos()" class="taller-input w-full px-2.5 py-1.5">
+                                <option value="efectivo">Efectivo (01)</option>
+                                <option value="tarjeta_debito">Tarjeta de débito (28)</option>
+                                <option value="tarjeta_credito">Tarjeta de crédito (04)</option>
+                                <option value="transferencia">Transferencia (03)</option>
+                                <option value="mixto_efectivo">Mixto: Efectivo + Débito / Crédito / Transferencia</option>
+                                <option value="mixto_digital">Mixto: 2 Tarjetas y/o Transferencia (máx. 2)</option>
+                            </select>
+                        </div>
+
+                        {{-- Fila 1 de pago --}}
+                        <div id="bloquePago1" class="p-2.5 rounded-lg border space-y-1.5" style="border-color: var(--taller-border); background-color: var(--taller-card);">
+                            <div class="flex items-center gap-2">
+                                <span id="etiquetaPago1Fijo" class="text-[11px] font-semibold px-2 py-1 rounded bg-white/10 shrink-0">Efectivo (01)</span>
+                                <select name="pago_1_metodo" id="pago1Metodo" onchange="recalcularTotalesPos()" class="hidden taller-input px-2 py-1 text-xs flex-1">
+                                    <option value="tarjeta_debito">Tarjeta de débito (28)</option>
+                                    <option value="tarjeta_credito">Tarjeta de crédito (04)</option>
+                                    <option value="transferencia">Transferencia (03)</option>
+                                </select>
+                                <input type="number" step="0.01" min="0" name="pago_1_monto" id="pago1Monto" value="0" oninput="recalcularTotalesPos()" class="taller-input px-2 py-1 text-xs w-28 text-right font-mono ml-auto">
+                            </div>
+                            <input type="text" name="pago_1_ref" id="pago1Ref" placeholder="Ref / últimos 4 dígitos (opc.)" class="hidden taller-input w-full px-2 py-1 text-[11px] font-mono">
+                        </div>
+
+                        {{-- Fila 2 de pago (solo en modos mixtos, máximo 2 partes en total) --}}
+                        <div id="bloquePago2" class="hidden p-2.5 rounded-lg border space-y-1.5" style="border-color: var(--taller-border); background-color: var(--taller-card);">
+                            <div class="flex items-center gap-2">
+                                <select name="pago_2_metodo" id="pago2Metodo" onchange="recalcularTotalesPos()" class="taller-input px-2 py-1 text-xs flex-1">
+                                    <option value="tarjeta_debito">Tarjeta de débito (28)</option>
+                                    <option value="tarjeta_credito">Tarjeta de crédito (04)</option>
+                                    <option value="transferencia">Transferencia (03)</option>
+                                </select>
+                                <input type="number" step="0.01" min="0" name="pago_2_monto" id="pago2Monto" value="0" oninput="recalcularTotalesPos()" class="taller-input px-2 py-1 text-xs w-28 text-right font-mono">
+                            </div>
+                            <input type="text" name="pago_2_ref" id="pago2Ref" placeholder="Ref / últimos 4 dígitos (opc.)" class="taller-input w-full px-2 py-1 text-[11px] font-mono">
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                            <span style="color: var(--taller-muted);">Cubierto: <strong id="posCubiertoTxt" class="font-mono text-zinc-200">$0.00</strong></span>
+                            <span id="posRestanteBadge" class="font-mono font-semibold text-amber-300">Falta: $0.00</span>
+                        </div>
+                    </div>
+
+                    <div class="taller-surface p-3 space-y-2.5 text-xs">
+                        <label class="inline-flex items-center gap-2 cursor-pointer select-none font-semibold">
+                            <input type="checkbox" name="requiere_factura" id="chkRequiereFactura" value="1" onchange="togglePanelFacturacionPos()" class="rounded border-zinc-600 bg-zinc-900 text-cyan-500">
+                            <span>Cliente requiere factura (CFDI)</span>
+                        </label>
+
+                        <div id="panelDatosFiscalesPos" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            <div>
+                                <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">RFC *</label>
+                                <input type="text" name="fiscal_rfc" placeholder="XAXX010101000" maxlength="13" class="taller-input w-full px-2.5 py-1.5 uppercase font-mono">
+                            </div>
+                            <div>
+                                <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">Código Postal *</label>
+                                <input type="text" name="fiscal_cp" placeholder="83000" maxlength="5" class="taller-input w-full px-2.5 py-1.5 font-mono">
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">Razón Social / Nombre Fiscal *</label>
+                                <input type="text" name="fiscal_razon_social" placeholder="Nombre o razón social sin régimen societario" class="taller-input w-full px-2.5 py-1.5">
+                            </div>
+                            <div>
+                                <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">Régimen Fiscal *</label>
+                                <select name="fiscal_regimen" class="taller-input w-full px-2 py-1.5">
+                                    <option value="601 - General de Ley Personas Morales">601 - General de Ley Personas Morales</option>
+                                    <option value="612 - Personas Físicas con Actividades Empresariales">612 - Act. Empresariales y Profesionales</option>
+                                    <option value="626 - Régimen Simplificado de Confianza">626 - RESICO</option>
+                                    <option value="605 - Sueldos y Salarios">605 - Sueldos y Salarios</option>
+                                    <option value="616 - Sin obligaciones fiscales">616 - Sin obligaciones fiscales</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">Uso de CFDI *</label>
+                                <select name="fiscal_uso_cfdi" class="taller-input w-full px-2 py-1.5">
+                                    <option value="G03 - Gastos en general">G03 - Gastos en general</option>
+                                    <option value="I04 - Equipo de cómputo y accesorios">I04 - Equipo de cómputo y accesorios</option>
+                                    <option value="G01 - Adquisición de mercancías">G01 - Adquisición de mercancías</option>
+                                    <option value="S01 - Sin efectos fiscales">S01 - Sin efectos fiscales</option>
+                                </select>
+                            </div>
+                            <div class="sm:col-span-2">
+                                <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">Correo para envío de CFDI (opcional)</label>
+                                <input type="email" name="fiscal_correo" placeholder="facturacion@cliente.com" class="taller-input w-full px-2.5 py-1.5">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="taller-surface p-3 space-y-1 text-xs">
+                        <div class="flex justify-between">
+                            <span style="color: var(--taller-muted);">Subtotal:</span>
+                            <span id="posSubtotalTxt" class="font-mono">$0.00</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span style="color: var(--taller-muted);">Descuento:</span>
+                            <span id="posDescuentoTxt" class="font-mono">-$0.00</span>
+                        </div>
+                        <div class="flex justify-between text-sm font-bold pt-1 border-t" style="border-color: var(--taller-border);">
+                            <span>Total a cobrar:</span>
+                            <span id="posTotalTxt" class="font-mono" style="color: var(--taller-accent);">$0.00</span>
+                        </div>
+                        <div id="posFilaCambio" class="flex justify-between text-xs font-semibold text-emerald-400">
+                            <span>Cambio (efectivo):</span>
+                            <span id="posCambioTxt" class="font-mono">$0.00</span>
+                        </div>
+                    </div>
+
+                    <button type="submit" id="btnCobrarPos" class="w-full py-2.5 rounded-lg text-xs font-bold text-white transition hover:opacity-95" style="background-color: var(--taller-primary);">
+                        Cobrar y Registrar Venta
+                    </button>
+                </form>
+            </section>
+        </div>
+
+        <section class="taller-card p-4 space-y-2.5 no-print">
+            <h2 class="text-sm font-bold">Tickets Recientes del Mostrador</h2>
+            <div class="overflow-x-auto">
+                <table class="w-full text-xs text-left">
+                    <thead>
+                        <tr class="border-b" style="border-color: var(--taller-border); color: var(--taller-muted);">
+                            <th class="py-1.5 pr-3">Folio</th>
+                            <th class="py-1.5 px-3">Fecha</th>
+                            <th class="py-1.5 px-3">Cliente</th>
+                            <th class="py-1.5 px-3">Sucursal / Almacén</th>
+                            <th class="py-1.5 px-3">Pago</th>
+                            <th class="py-1.5 px-3 text-right">Total</th>
+                            <th class="py-1.5 pl-3 text-right">Ticket</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($ventasRecientes as $v)
+                            <tr class="border-b" style="border-color: var(--taller-border);">
+                                <td class="py-1.5 pr-3 font-mono font-semibold">{{ $v->folio }}</td>
+                                <td class="py-1.5 px-3" style="color: var(--taller-muted);">{{ $v->vendido_at }}</td>
+                                <td class="py-1.5 px-3">
+                                    {{ $v->cliente_nombre }}
+                                    @if($v->orden_folio)
+                                        <span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-white/10 font-mono">{{ $v->orden_folio }}</span>
+                                    @endif
+                                </td>
+                                <td class="py-1.5 px-3">{{ $v->sucursal_nombre ?? 'Matriz' }} · {{ $v->almacen_nombre }}</td>
+                                <td class="py-1.5 px-3 uppercase">{{ $v->metodo_pago }}</td>
+                                <td class="py-1.5 px-3 text-right font-mono font-bold" style="color: var(--taller-accent);">${{ number_format((float)$v->total, 2) }}</td>
+                                <td class="py-1.5 pl-3 text-right">
+                                    <a href="{{ route('taller.computadoras.pos', ['almacen_id' => $almacenSeleccionadoId, 'ticket' => $v->id]) }}" class="px-2.5 py-1 rounded taller-surface hover:opacity-90">
+                                        Ver ticket
+                                    </a>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="7" class="py-4 text-center" style="color: var(--taller-muted);">Aún no hay ventas registradas en el POS.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script>
+let carritoPos = [];
+
+function cambiarPestanaMostrador(pestana) {
+    const mapa = {
+        productos: { panel: 'pestanaProductos', btn: 'tabBtnProductos' },
+        recibir: { panel: 'pestanaRecibir', btn: 'tabBtnRecibir' },
+        entregar: { panel: 'pestanaEntregar', btn: 'tabBtnEntregar' },
+    };
+
+    Object.entries(mapa).forEach(([key, cfg]) => {
+        const panelEl = document.getElementById(cfg.panel);
+        const btnEl = document.getElementById(cfg.btn);
+        const activa = key === pestana;
+        if (panelEl) panelEl.classList.toggle('hidden', !activa);
+        if (btnEl) {
+            if (activa) {
+                btnEl.style.backgroundColor = 'var(--taller-primary)';
+                btnEl.classList.remove('taller-surface', 'text-zinc-300');
+                btnEl.classList.add('text-white');
+            } else {
+                btnEl.style.backgroundColor = '';
+                btnEl.classList.add('taller-surface', 'text-zinc-300');
+            }
+        }
+    });
+}
+
+function filtrarProductosPos() {
+    const q = (document.getElementById('buscadorPos')?.value || '').trim().toLowerCase();
+    document.querySelectorAll('.pos-item-card').forEach(card => {
+        const txt = card.getAttribute('data-buscar') || '';
+        card.style.display = (!q || txt.includes(q)) ? '' : 'none';
+    });
+}
+
+function filtrarOrdenesPestana(tipo) {
+    const inputId = tipo === 'recibir' ? 'buscarOrdenRecibir' : 'buscarOrdenEntregar';
+    const cardClass = tipo === 'recibir' ? '.orden-recibir-card' : '.orden-entregar-card';
+    const cntId = tipo === 'recibir' ? 'cntListaRecibir' : 'cntListaEntregar';
+
+    const q = (document.getElementById(inputId)?.value || '').trim().toLowerCase();
+    let visibles = 0;
+
+    document.querySelectorAll(cardClass).forEach(card => {
+        const txt = card.getAttribute('data-buscar') || '';
+        const coincide = !q || txt.includes(q);
+        card.style.display = coincide ? '' : 'none';
+        if (coincide) visibles++;
+    });
+
+    const cntEl = document.getElementById(cntId);
+    if (cntEl) cntEl.textContent = String(visibles);
+}
+
+function togglePanelFacturacionPos() {
+    const chk = document.getElementById('chkRequiereFactura');
+    const panel = document.getElementById('panelDatosFiscalesPos');
+    if (panel) panel.classList.toggle('hidden', !chk?.checked);
+}
+
+function cambiarModoPagoPos() {
+    const modo = document.getElementById('posModoPago')?.value || 'efectivo';
+    const total = obtenerTotalActualPos();
+
+    const lblFijo = document.getElementById('etiquetaPago1Fijo');
+    const sel1 = document.getElementById('pago1Metodo');
+    const m1El = document.getElementById('pago1Monto');
+    const ref1El = document.getElementById('pago1Ref');
+
+    const blk2 = document.getElementById('bloquePago2');
+    const m2El = document.getElementById('pago2Monto');
+    const ref2El = document.getElementById('pago2Ref');
+
+    const etiquetasSimples = {
+        efectivo: 'Efectivo (01)',
+        tarjeta_debito: 'Tarjeta de débito (28)',
+        tarjeta_credito: 'Tarjeta de crédito (04)',
+        transferencia: 'Transferencia (03)',
+    };
+
+    if (modo === 'mixto_efectivo') {
+        if (lblFijo) {
+            lblFijo.textContent = 'Efectivo (01)';
+            lblFijo.classList.remove('hidden');
+        }
+        if (sel1) sel1.classList.add('hidden');
+        if (ref1El) ref1El.classList.add('hidden');
+        if (blk2) blk2.classList.remove('hidden');
+        if (ref2El) ref2El.classList.remove('hidden');
+        if (m1El && parseFloat(m1El.value || '0') === 0 && total > 0) {
+            m1El.value = (total / 2).toFixed(2);
+            if (m2El) m2El.value = (total - parseFloat(m1El.value)).toFixed(2);
+        }
+    } else if (modo === 'mixto_digital') {
+        if (lblFijo) lblFijo.classList.add('hidden');
+        if (sel1) sel1.classList.remove('hidden');
+        if (ref1El) ref1El.classList.remove('hidden');
+        if (blk2) blk2.classList.remove('hidden');
+        if (ref2El) ref2El.classList.remove('hidden');
+        if (m1El && parseFloat(m1El.value || '0') === 0 && total > 0) {
+            m1El.value = (total / 2).toFixed(2);
+            if (m2El) m2El.value = (total - parseFloat(m1El.value)).toFixed(2);
+        }
+    } else {
+        if (lblFijo) {
+            lblFijo.textContent = etiquetasSimples[modo] || 'Efectivo (01)';
+            lblFijo.classList.remove('hidden');
+        }
+        if (sel1) sel1.classList.add('hidden');
+        if (ref1El) ref1El.classList.toggle('hidden', modo === 'efectivo');
+        if (blk2) blk2.classList.add('hidden');
+        if (m1El) m1El.value = total.toFixed(2);
+        if (m2El) m2El.value = '0';
+    }
+
+    recalcularTotalesPos();
+}
+
+function agregarProductoAlCarrito(prod) {
+    if (!prod || prod.disponible <= 0) return;
+    const idx = carritoPos.findIndex(i => i.tipo === 'producto' && Number(i.producto_id) === Number(prod.id));
+    if (idx >= 0) {
+        const nuevaCant = Number((carritoPos[idx].cantidad + 1).toFixed(4));
+        if (nuevaCant > Number(prod.disponible)) {
+            alert('No hay más existencia disponible de este producto en el almacén.');
+            return;
+        }
+        carritoPos[idx].cantidad = nuevaCant;
+    } else {
+        carritoPos.push({
+            tipo: 'producto',
+            producto_id: Number(prod.id),
+            nombre: prod.nombre,
+            precio: Number(prod.precio_venta || 0),
+            cantidad: 1,
+            max_stock: Number(prod.disponible),
+        });
+    }
+    renderCarritoPos();
+    if (typeof evaluarDescuentoAutomaticoPos === 'function') evaluarDescuentoAutomaticoPos();
+}
+
+function agregarServicioAlCarrito() {
+    const descEl = document.getElementById('srvDescripcion');
+    const precEl = document.getElementById('srvPrecio');
+    const desc = (descEl?.value || '').trim();
+    const precio = parseFloat(precEl?.value || '0');
+    if (!desc || isNaN(precio) || precio <= 0) {
+        alert('Ingresa la descripción y un precio mayor a cero para el servicio.');
+        return;
+    }
+    carritoPos.push({
+        tipo: 'servicio',
+        producto_id: null,
+        nombre: desc,
+        precio: Number(precio.toFixed(2)),
+        cantidad: 1,
+        max_stock: null,
+    });
+    descEl.value = '';
+    precEl.value = '';
+    renderCarritoPos();
+    if (typeof evaluarDescuentoAutomaticoPos === 'function') evaluarDescuentoAutomaticoPos();
+}
+
+function cargarOrdenListaAlTicket(folio, cliente, equipo, monto, desglose = []) {
+    const inpDescReset = document.querySelector('input[name="descuento"], #posDescuento');
+    if (inpDescReset) delete inpDescReset.dataset.editadoManual;
+    carritoPos = [];
+    const inpClientePos = document.querySelector('input[name="cliente_nombre"], input[name="cliente"], #posClienteNombre');
+    if (inpClientePos && cliente) { inpClientePos.value = cliente; }
+
+    let listaConceptos = Array.isArray(desglose) && desglose.length > 0
+        ? desglose.map(c => ({ ...c }))
+        : [{
+            tipo: 'servicio',
+            producto_id: null,
+            nombre: 'Servicio de reparación / actualización (' + folio + ')',
+            cantidad: 1,
+            precio: Number(monto || 0)
+        }];
+
+    const hayNoDiag = listaConceptos.some(c => {
+        const n = String(c.nombre || '').toLowerCase();
+        return !n.includes('diagnóstico') && !n.includes('diagnostico');
+    });
+    if (hayNoDiag) {
+        listaConceptos = listaConceptos.filter(c => {
+            const n = String(c.nombre || '').toLowerCase();
+            return !n.includes('diagnóstico') && !n.includes('diagnostico');
+        });
+    }
+
+    listaConceptos.forEach(c => {
+        const cant = Math.max(1, Number(c.cantidad || 1));
+        const pre = Number(c.precio || 0);
+        carritoPos.push({
+            tipo: c.tipo === 'producto' && c.producto_id ? 'producto' : 'servicio',
+            producto_id: c.producto_id || null,
+            nombre: c.nombre || ('Concepto ' + folio),
+            cantidad: cant,
+            precio: Number(pre.toFixed(2)),
+            orden_folio: folio
+        });
+    });
+
+    if (cliente) {
+        const inpCli = document.querySelector('input[name="cliente_nombre"], #posClienteNombre');
+        if (inpCli && !inpCli.value.trim()) {
+            inpCli.value = cliente;
+        }
+    }
+
+    const selOrden = document.querySelector('select[name="orden_folio"], #posOrdenFolio');
+    if (selOrden) {
+        const opt = Array.from(selOrden.options).find(o => o.value === folio);
+        if (opt) selOrden.value = folio;
+    }
+
+    renderCarritoPos();
+    if (typeof evaluarDescuentoAutomaticoPos === 'function') evaluarDescuentoAutomaticoPos();
+}
+
+function cambiarCantidadCarrito(index, delta) {
+    const item = carritoPos[index];
+    if (!item) return;
+    const next = Number((item.cantidad + delta).toFixed(4));
+    if (next <= 0) {
+        carritoPos.splice(index, 1);
+    } else if (item.max_stock !== null && next > item.max_stock) {
+        alert('Cantidad supera el stock disponible (' + item.max_stock + ').');
+        return;
+    } else {
+        item.cantidad = next;
+    }
+    renderCarritoPos();
+    if (typeof evaluarDescuentoAutomaticoPos === 'function') evaluarDescuentoAutomaticoPos();
+}
+
+function eliminarItemCarrito(index) {
+    carritoPos.splice(index, 1);
+    renderCarritoPos();
+    if (typeof evaluarDescuentoAutomaticoPos === 'function') evaluarDescuentoAutomaticoPos();
+}
+
+function limpiarCarritoPos() {
+    carritoPos = [];
+    renderCarritoPos();
+    if (typeof evaluarDescuentoAutomaticoPos === 'function') evaluarDescuentoAutomaticoPos();
+}
+
+function renderCarritoPos() {
+    const cont = document.getElementById('listaCarritoPos');
+    const inputJson = document.getElementById('posItemsJson');
+    if (!cont || !inputJson) return;
+
+    inputJson.value = JSON.stringify(carritoPos);
+
+    if (carritoPos.length === 0) {
+        cont.innerHTML = '<p class="py-4 text-center" style="color: var(--taller-muted);">El carrito está vacío. Selecciona un producto, servicio u orden.</p>';
+        recalcularTotalesPos();
+        return;
+    }
+
+    cont.innerHTML = carritoPos.map((item, i) => {
+        const sub = (Number(item.cantidad) * Number(item.precio)).toFixed(2);
+        return `
+            <div class="taller-surface p-2.5 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <p class="font-semibold truncate">${item.nombre}</p>
+                    <p class="text-[11px] font-mono" style="color: var(--taller-muted);">$${Number(item.precio).toFixed(2)} c/u · Sub: $${sub}</p>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="cambiarCantidadCarrito(${i}, -1)" class="px-2 py-0.5 rounded bg-white/10 font-bold">-</button>
+                    <span class="px-1.5 font-mono">${item.cantidad}</span>
+                    <button type="button" onclick="cambiarCantidadCarrito(${i}, 1)" class="px-2 py-0.5 rounded bg-white/10 font-bold">+</button>
+                    <button type="button" onclick="eliminarItemCarrito(${i})" class="px-2 py-0.5 rounded text-rose-400 hover:bg-rose-500/10">✕</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    recalcularTotalesPos();
+}
+
+function obtenerTotalActualPos() {
+    const subtotal = carritoPos.reduce((acc, item) => acc + (Number(item.cantidad) * Number(item.precio)), 0);
+    const descRaw = parseFloat(document.getElementById('posDescuento')?.value || '0');
+    const descuento = Math.min(subtotal, isNaN(descRaw) || descRaw < 0 ? 0 : descRaw);
+    return Math.max(0, Number((subtotal - descuento).toFixed(2)));
+}
+
+function recalcularTotalesPos() {
+    const subtotal = carritoPos.reduce((acc, item) => acc + (Number(item.cantidad) * Number(item.precio)), 0);
+    const descRaw = parseFloat(document.getElementById('posDescuento')?.value || '0');
+    const descuento = Math.min(subtotal, isNaN(descRaw) || descRaw < 0 ? 0 : descRaw);
+    const total = Math.max(0, Number((subtotal - descuento).toFixed(2)));
+
+    const modo = document.getElementById('posModoPago')?.value || 'efectivo';
+    const m1El = document.getElementById('pago1Monto');
+    const m2El = document.getElementById('pago2Monto');
+
+    if (['efectivo', 'tarjeta_debito', 'tarjeta_credito', 'transferencia'].includes(modo)) {
+        if (m1El && modo !== 'efectivo') {
+            m1El.value = total.toFixed(2);
+        }
+    }
+
+    const m1 = parseFloat(m1El?.value || '0') || 0;
+    const m2 = (modo === 'mixto_efectivo' || modo === 'mixto_digital') ? (parseFloat(m2El?.value || '0') || 0) : 0;
+
+    const cubierto = Number((m1 + m2).toFixed(2));
+    const efectivo = (modo === 'efectivo' || modo === 'mixto_efectivo') ? m1 : 0;
+    const cambio = cubierto > total ? Math.min(efectivo, Number((cubierto - total).toFixed(2))) : 0;
+    const falta = Math.max(0, Number((total - cubierto).toFixed(2)));
+
+    document.getElementById('posSubtotalTxt').textContent = '$' + subtotal.toFixed(2);
+    document.getElementById('posDescuentoTxt').textContent = '-$' + descuento.toFixed(2);
+    document.getElementById('posTotalTxt').textContent = '$' + total.toFixed(2);
+    document.getElementById('posCambioTxt').textContent = '$' + cambio.toFixed(2);
+
+    const cubiertoEl = document.getElementById('posCubiertoTxt');
+    const restanteEl = document.getElementById('posRestanteBadge');
+    const filaCambio = document.getElementById('posFilaCambio');
+
+    if (cubiertoEl) cubiertoEl.textContent = '$' + cubierto.toFixed(2);
+    if (restanteEl) {
+        if (falta > 0) {
+            restanteEl.textContent = 'Falta: $' + falta.toFixed(2);
+            restanteEl.className = 'font-mono font-semibold text-amber-300';
+        } else {
+            restanteEl.textContent = 'Cubierto ✓';
+            restanteEl.className = 'font-mono font-semibold text-emerald-400';
+        }
+    }
+    if (filaCambio) filaCambio.style.display = cambio > 0 ? '' : 'none';
+}
+
+document.getElementById('formCobroPos')?.addEventListener('submit', function (e) {
+    recalcularTotalesPos();
+    document.getElementById('posItemsJson').value = JSON.stringify(carritoPos);
+    if (carritoPos.length === 0) {
+        e.preventDefault();
+        alert('Agrega al menos un producto o servicio al carrito.');
+        return;
+    }
+    const total = obtenerTotalActualPos();
+    const modo = document.getElementById('posModoPago')?.value || 'efectivo';
+    const m1 = parseFloat(document.getElementById('pago1Monto')?.value || '0') || 0;
+    const m2 = (modo === 'mixto_efectivo' || modo === 'mixto_digital') ? (parseFloat(document.getElementById('pago2Monto')?.value || '0') || 0) : 0;
+    if ((m1 + m2) + 0.001 < total) {
+        e.preventDefault();
+        alert('El monto cubierto ($' + (m1 + m2).toFixed(2) + ') es menor al total a cobrar ($' + total.toFixed(2) + ').');
+    }
+});
+
+cambiarModoPagoPos();
+recalcularTotalesPos();
+</script>
+</body>
+</html>
+@php
+    $empIdPosReal = (int) ($usuario->empresa_id ?? ($empresa->id ?? 1));
+    $rutaPromoPos = storage_path('app/taller_computadoras/promos_descuentos_' . $empIdPosReal . '.json');
+    $cfgPromoPos = file_exists($rutaPromoPos) ? (json_decode(file_get_contents($rutaPromoPos), true) ?: []) : [];
+
+    $clientesConHistorialPos = [];
+    $primeraOrdenPorClientePos = [];
+
+    foreach (($ordenesDisponibles ?? []) as $idxOrd => $ordH) {
+        $estH = mb_strtolower(trim((string) ($ordH['estado'] ?? '')));
+        $cliH = mb_strtolower(trim((string) ($ordH['cliente_nombre'] ?? $ordH['cliente'] ?? '')));
+        $folH = trim((string) ($ordH['folio'] ?? ''));
+
+        if ($cliH !== '' && $cliH !== 'cliente mostrador' && (str_contains($estH, 'entregad') || str_contains($estH, 'cobrad'))) {
+            $clientesConHistorialPos[$cliH] = ($clientesConHistorialPos[$cliH] ?? 0) + 1;
+        }
+
+        $candidatasFecha = [];
+        if (!empty($ordH['historial']) && is_array($ordH['historial'])) {
+            $primerHist = $ordH['historial'][0] ?? null;
+            if (is_array($primerHist) && !empty($primerHist['fecha'])) {
+                $candidatasFecha[] = (string) $primerHist['fecha'];
+            }
+        }
+        foreach (['fecha_creacion', 'creado_en', 'fecha_recepcion', 'created_at', 'fecha', 'actualizado_en'] as $campoF) {
+            if (!empty($ordH[$campoF])) {
+                $candidatasFecha[] = (string) $ordH[$campoF];
+            }
+        }
+
+        $ts = PHP_INT_MAX;
+        foreach ($candidatasFecha as $fStr) {
+            $parsed = strtotime($fStr);
+            if ($parsed !== false && $parsed > 0 && $parsed < $ts) {
+                $ts = $parsed;
+            }
+        }
+        if ($ts === PHP_INT_MAX) {
+            $ts = 9000000000 + $idxOrd;
+        }
+
+        if ($cliH !== '' && $folH !== '') {
+            if (! isset($primeraOrdenPorClientePos[$cliH]) || $ts < $primeraOrdenPorClientePos[$cliH]['ts']) {
+                $primeraOrdenPorClientePos[$cliH] = [
+                    'ts' => $ts,
+                    'folio' => strtoupper($folH),
+                ];
+            }
+        }
+    }
+
+    foreach (($ventasRecientes ?? []) as $vRec) {
+        $cliV = mb_strtolower(trim((string) ($vRec->cliente_nombre ?? '')));
+        if ($cliV !== '' && $cliV !== 'cliente mostrador') {
+            $clientesConHistorialPos[$cliV] = ($clientesConHistorialPos[$cliV] ?? 0) + 1;
+        }
+    }
+
+    $mapaPrimeraOrdenFolio = [];
+    foreach ($primeraOrdenPorClientePos as $cliKey => $infoOrd) {
+        $mapaPrimeraOrdenFolio[$cliKey] = $infoOrd['folio'];
+    }
+
+    $mapaAlmacenSucursalPos = [];
+    foreach (($almacenes ?? []) as $almItem) {
+        $aId = is_array($almItem) ? ($almItem['id'] ?? null) : ($almItem->id ?? null);
+        $sId = is_array($almItem) ? ($almItem['sucursal_id'] ?? null) : ($almItem->sucursal_id ?? null);
+        if ($aId !== null) {
+            $mapaAlmacenSucursalPos[(string) $aId] = $sId !== null ? (string) $sId : '';
+        }
+    }
+@endphp
+
+<script>
+const CFG_PROMOS_POS = @json($cfgPromoPos);
+const CLIENTES_HISTORIAL_POS = @json($clientesConHistorialPos);
+const PRIMERA_ORDEN_FOLIO_POS = @json($mapaPrimeraOrdenFolio);
+const MAPA_ALMACEN_SUCURSAL_POS = @json($mapaAlmacenSucursalPos);
+
+function obtenerSucursalActivaPos() {
+    const selAlm = document.querySelector('select[name="almacen_id"]');
+    if (!selAlm) return '';
+    return String(MAPA_ALMACEN_SUCURSAL_POS[String(selAlm.value)] || '');
+}
+
+function obtenerFolioOrdenActualPos() {
+    const selOrd = document.querySelector('select[name="orden_folio"], #posOrdenFolio');
+    if (selOrd && selOrd.value) {
+        return String(selOrd.value).trim().toUpperCase();
+    }
+    const itemConFolio = Array.isArray(carritoPos) ? carritoPos.find(i => i && i.orden_folio) : null;
+    return itemConFolio ? String(itemConFolio.orden_folio).trim().toUpperCase() : '';
+}
+
+function cumpleVigenciaReglaPos(regla, sucursalActiva) {
+    if (!regla || regla.activo === false) return false;
+
+    const ahora = new Date();
+    const yyyy = ahora.getFullYear();
+    const mm = String(ahora.getMonth() + 1).padStart(2, '0');
+    const dd = String(ahora.getDate()).padStart(2, '0');
+    const hoy = `${yyyy}-${mm}-${dd}`;
+
+    if (regla.fecha_inicio && hoy < regla.fecha_inicio) return false;
+    if (regla.fecha_fin && hoy > regla.fecha_fin) return false;
+
+    const dias = Array.isArray(regla.dias_semana) ? regla.dias_semana.map(Number) : [];
+    if (dias.length > 0 && !dias.includes(ahora.getDay())) return false;
+
+    const hhmm = String(ahora.getHours()).padStart(2, '0') + ':' + String(ahora.getMinutes()).padStart(2, '0');
+    if (regla.hora_inicio && hhmm < regla.hora_inicio) return false;
+    if (regla.hora_fin && hhmm > regla.hora_fin) return false;
+
+    const sucs = Array.isArray(regla.sucursales) ? regla.sucursales.map(String).filter(Boolean) : [];
+    if (sucs.length > 0 && sucursalActiva !== '' && !sucs.includes(sucursalActiva)) {
+        return false;
+    }
+
+    return true;
+}
+
+function calcularDescuentoReglasPos(clienteNombre, subtotalActual) {
+    const sub = Number(subtotalActual || 0);
+    if (sub <= 0) return { monto: 0, etiqueta: '' };
+
+    const sucursalActiva = obtenerSucursalActivaPos();
+    const cliNorm = String(clienteNombre || '').trim().toLowerCase();
+    const esClienteIdentificado = cliNorm !== '' && cliNorm !== 'cliente mostrador' && cliNorm !== 'publico general' && cliNorm !== 'público general';
+    const ordenesPrevias = esClienteIdentificado ? Number(CLIENTES_HISTORIAL_POS[cliNorm] || 0) : -1;
+    const folioActual = obtenerFolioOrdenActualPos();
+    const folioMasAntiguo = esClienteIdentificado ? String(PRIMERA_ORDEN_FOLIO_POS[cliNorm] || '') : '';
+    const esOrdenMasAntigua = folioMasAntiguo === '' || (folioActual !== '' && folioActual === folioMasAntiguo);
+    const esPrimeraOrden = esClienteIdentificado && ordenesPrevias === 0 && esOrdenMasAntigua;
+
+    let mejorDescuento = 0;
+    let mejorEtiqueta = '';
+
+    const combos = Array.isArray(CFG_PROMOS_POS.combos) ? CFG_PROMOS_POS.combos : [];
+
+    combos.forEach(function (regla) {
+        if (!cumpleVigenciaReglaPos(regla, sucursalActiva)) return;
+
+        const tipo = String(regla.tipo || '');
+        const itemsRegla = Array.isArray(regla.items) ? regla.items.map(s => String(s).toLowerCase().trim()).filter(Boolean) : [];
+
+        let subAplicable = 0;
+        let unidadesAplicables = [];
+        carritoPos.forEach(function (it) {
+            const nomIt = String(it.nombre || it.descripcion || '').toLowerCase().trim();
+            const cantIt = Number(it.cantidad || 1);
+            const preIt = Number(it.precio || 0);
+            const coincideItem = itemsRegla.length === 0 || itemsRegla.some(r => nomIt.includes(r) || r.includes(nomIt));
+            if (coincideItem) {
+                subAplicable += cantIt * preIt;
+                for (let u = 0; u < Math.floor(cantIt); u++) {
+                    unidadesAplicables.push(preIt);
+                }
+            }
+        });
+
+        if (subAplicable <= 0) return;
+
+        let descCalculado = 0;
+
+        if (tipo === 'primera_orden') {
+            if (!esPrimeraOrden) return;
+            const modo = String(regla.primera_modo || 'porcentaje');
+            const val = Number(regla.valor || 0);
+            descCalculado = modo === 'monto_fijo' ? val : (sub * (val / 100));
+            const tope = regla.tope !== null && regla.tope !== '' && regla.tope !== undefined ? Number(regla.tope) : null;
+            if (tope !== null && tope > 0) descCalculado = Math.min(descCalculado, tope);
+        } else if (tipo === 'descuento_porcentaje') {
+            descCalculado = subAplicable * (Number(regla.valor || 0) / 100);
+        } else if (tipo === 'descuento_monto_fijo') {
+            descCalculado = Number(regla.valor || 0);
+        } else if (tipo === 'precio_fijo_combo') {
+            const precioCombo = Number(regla.precio_combo ?? regla.valor ?? 0);
+            if (precioCombo > 0 && subAplicable > precioCombo) {
+                descCalculado = subAplicable - precioCombo;
+            }
+        } else if (tipo === '2x1' || tipo === 'segundo_al_porcentaje') {
+            const pct = tipo === '2x1' ? 100 : Number(regla.valor || 0);
+            if (unidadesAplicables.length >= 2 && pct > 0) {
+                unidadesAplicables.sort((a, b) => a - b);
+                const pares = Math.floor(unidadesAplicables.length / 2);
+                for (let p = 0; p < pares; p++) {
+                    descCalculado += unidadesAplicables[p] * (pct / 100);
+                }
+            }
+        }
+
+        descCalculado = Math.min(sub, Math.max(0, Number(descCalculado.toFixed(2))));
+        if (descCalculado > mejorDescuento) {
+            mejorDescuento = descCalculado;
+            mejorEtiqueta = regla.nombre || 'Promoción aplicada';
+        }
+    });
+
+    if (mejorDescuento === 0 && esPrimeraOrden && CFG_PROMOS_POS.primera_orden_activa) {
+        const sucsLeg = Array.isArray(CFG_PROMOS_POS.primera_orden_sucursales) ? CFG_PROMOS_POS.primera_orden_sucursales.map(String).filter(Boolean) : [];
+        if (sucsLeg.length === 0 || sucursalActiva === '' || sucsLeg.includes(sucursalActiva)) {
+            const valLeg = Number(CFG_PROMOS_POS.primera_orden_valor || 0);
+            let dLeg = CFG_PROMOS_POS.primera_orden_tipo === 'monto_fijo' ? valLeg : (sub * (valLeg / 100));
+            const topeLeg = CFG_PROMOS_POS.primera_orden_tope ? Number(CFG_PROMOS_POS.primera_orden_tope) : null;
+            if (topeLeg && topeLeg > 0) dLeg = Math.min(dLeg, topeLeg);
+            mejorDescuento = Math.min(sub, Math.max(0, Number(dLeg.toFixed(2))));
+            mejorEtiqueta = 'Descuento 1.ª Orden';
+        }
+    }
+
+    return { monto: mejorDescuento, etiqueta: mejorEtiqueta };
+}
+
+function evaluarDescuentoAutomaticoPos() {
+    const inpDesc = document.querySelector('input[name="descuento"], #posDescuento');
+    if (!inpDesc) return;
+    if (inpDesc.dataset.editadoManual === '1') return;
+
+    const inpCli = document.querySelector('input[name="cliente_nombre"], input[name="cliente"], #posClienteNombre');
+    const cli = inpCli ? inpCli.value : '';
+    const sub = carritoPos.reduce((acc, i) => acc + (Number(i.cantidad || 1) * Number(i.precio || 0)), 0);
+    const res = calcularDescuentoReglasPos(cli, sub);
+
+    inpDesc.value = res.monto > 0 ? res.monto.toFixed(2) : '0';
+
+    let badgePromo = document.getElementById('badgePromoAplicadaPos');
+    if (!badgePromo) {
+        badgePromo = document.createElement('div');
+        badgePromo.id = 'badgePromoAplicadaPos';
+        badgePromo.className = 'text-[11px] font-semibold text-emerald-400 mt-1';
+        inpDesc.parentNode.appendChild(badgePromo);
+    }
+    badgePromo.textContent = res.monto > 0 ? ('✓ ' + res.etiqueta + ' (-$' + res.monto.toFixed(2) + ')') : '';
+
+    if (typeof recalcularTotalesPos === 'function') {
+        recalcularTotalesPos();
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    const inpDesc = document.querySelector('input[name="descuento"], #posDescuento');
+    const inpCli = document.querySelector('input[name="cliente_nombre"], input[name="cliente"], #posClienteNombre');
+    const selOrden = document.querySelector('select[name="orden_folio"], #posOrdenFolio');
+
+    if (inpDesc) {
+        inpDesc.addEventListener('input', function () {
+            inpDesc.dataset.editadoManual = '1';
+        });
+    }
+    if (inpCli) {
+        inpCli.addEventListener('input', function () {
+            if (inpDesc) delete inpDesc.dataset.editadoManual;
+            evaluarDescuentoAutomaticoPos();
+        });
+        inpCli.addEventListener('change', function () {
+            if (inpDesc) delete inpDesc.dataset.editadoManual;
+            evaluarDescuentoAutomaticoPos();
+        });
+    }
+    if (selOrden) {
+        selOrden.addEventListener('change', function () {
+            if (inpDesc) delete inpDesc.dataset.editadoManual;
+            setTimeout(evaluarDescuentoAutomaticoPos, 50);
+        });
+    }
+
+    const btnLimpiar = document.querySelector('button[onclick*="limpiarCarritoPos"]');
+    if (btnLimpiar) {
+        btnLimpiar.addEventListener('click', function () {
+            if (inpDesc) {
+                delete inpDesc.dataset.editadoManual;
+                inpDesc.value = '0';
+            }
+            const badgePromo = document.getElementById('badgePromoAplicadaPos');
+            if (badgePromo) badgePromo.textContent = '';
+        });
+    }
+
+    setTimeout(evaluarDescuentoAutomaticoPos, 150);
+});
+</script>
