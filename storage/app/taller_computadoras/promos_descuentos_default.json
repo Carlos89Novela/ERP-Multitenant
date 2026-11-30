@@ -1,0 +1,45 @@
+{
+    "primera_orden_activa": true,
+    "primera_orden_tipo": "porcentaje",
+    "primera_orden_valor": 20,
+    "primera_orden_tope": null,
+    "primera_orden_sucursales": [
+        "5",
+        "7"
+    ],
+    "combos": [
+        {
+            "id": "cmb_6b0dee6b2446f",
+            "nombre": "Descuento Primera Orden",
+            "descripcion": "",
+            "tipo": "primera_orden",
+            "valor": 20,
+            "precio_combo": null,
+            "tope": null,
+            "primera_modo": "porcentaje",
+            "cupon": "",
+            "dias_semana": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                0
+            ],
+            "hora_inicio": "",
+            "hora_fin": "",
+            "fecha_inicio": "",
+            "fecha_fin": "",
+            "items": [],
+            "categoria": "",
+            "sucursales": [
+                "5",
+                "7"
+            ],
+            "solo_primera_orden": true,
+            "activo": true
+        }
+    ],
+    "actualizado_en": "2026-11-30 21:45:15"
+}

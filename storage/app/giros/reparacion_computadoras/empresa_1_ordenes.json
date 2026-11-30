@@ -10,10 +10,10 @@
         "serie": "",
         "servicio": "Diagnóstico y hardware",
         "falla": "Diagnóstico y hardware — La Laptop se encuentra muy lenta me gustaria un diagnostico",
-        "estado": "Recepción",
-        "diagnostico": "Pendiente de revisión técnica en taller.",
-        "costo_estimado": null,
-        "actualizado_en": "2026-11-26 22:22",
+        "estado": "Listo para entrega",
+        "diagnostico": "Se detecta daños en el disco, es necesario cambio e intalación de programas",
+        "costo_estimado": 1230,
+        "actualizado_en": "2026-11-30 19:31",
         "historial": [
             {
                 "estado": "Recepción",
@@ -24,11 +24,83 @@
                 "estado": "Recepción",
                 "nota": "Responsable asignado: Empleado Técnico Prueba (Propietario Prueba)",
                 "fecha": "2026-11-26 22:22"
+            },
+            {
+                "estado": "En espera de autorización",
+                "nota": "Estado: Recepción → En espera de autorización · Diagnóstico actualizado · Costo: $250.00 · Orden: Se detecta daños en el disco, es necesario cambio e intalación de programas · Equipo: Se detecta daños en el disco, es necesario cambio e intalación de programas (Propietario Prueba)",
+                "fecha": "2026-11-30 18:38"
+            },
+            {
+                "estado": "En reparación",
+                "nota": "Decisión del cliente — Aceptados: Servicio técnico sugerido ($250.00) ($250.00), SSD NVMe M.2 512GB PCIe 3.0 x1 ($980.00) | Rechazados: SSD SATA 2.5\" 1TB x1 ($1,450.00) (Total autorizado: $1,230.00).",
+                "fecha": "2026-11-30 19:26"
+            },
+            {
+                "estado": "En pruebas",
+                "nota": "Estado: En reparación → En pruebas · Orden: pruebas de estabilidad · Equipo: pruebas de estabilidad (Propietario Prueba)",
+                "fecha": "2026-11-30 19:30"
+            },
+            {
+                "estado": "Listo para entrega",
+                "nota": "Estado: En pruebas → Listo para entrega · Orden: Se realizo el cambio e instalación de programas y pasaron las pruebas · Equipo: Se realizo el cambio e instalación de programas y pasaron las pruebas (Propietario Prueba)",
+                "fecha": "2026-11-30 19:31"
             }
         ],
         "asignado_a_id": 4,
         "asignado_a_nombre": "Empleado Técnico Prueba",
-        "asignado_a_rol": "empleado_tecnico"
+        "asignado_a_rol": "empleado_tecnico",
+        "articulos_sugeridos": [],
+        "cotizacion_items": [
+            {
+                "servicio": "Servicio técnico sugerido ($250.00)",
+                "precio": 250,
+                "motivo": "Se detecta daños en el disco, es necesario cambio e intalación de programas",
+                "decision": "pendiente",
+                "estado": "aceptado"
+            }
+        ],
+        "autorizacion": "Autorizada",
+        "cotizacion_resumen": "Aceptados: Servicio técnico sugerido ($250.00) ($250.00), SSD NVMe M.2 512GB PCIe 3.0 x1 ($980.00) | Rechazados: SSD SATA 2.5\" 1TB x1 ($1,450.00)",
+        "bitacora_orden": [
+            {
+                "detalle": "Se detecta daños en el disco, es necesario cambio e intalación de programas",
+                "estado": "En espera de autorización",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 18:38"
+            },
+            {
+                "detalle": "pruebas de estabilidad",
+                "estado": "En pruebas",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:30"
+            },
+            {
+                "detalle": "Se realizo el cambio e instalación de programas y pasaron las pruebas",
+                "estado": "Listo para entrega",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:31"
+            }
+        ],
+        "bitacora_equipo": [
+            {
+                "detalle": "Se detecta daños en el disco, es necesario cambio e intalación de programas",
+                "estado": "En espera de autorización",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 18:38"
+            },
+            {
+                "detalle": "pruebas de estabilidad",
+                "estado": "En pruebas",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:30"
+            },
+            {
+                "detalle": "Se realizo el cambio e instalación de programas y pasaron las pruebas",
+                "estado": "Listo para entrega",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:31"
+            }
+        ]
     },
     {
         "id": "ord_oulmcuftlc",
@@ -41,10 +113,10 @@
         "serie": "",
         "servicio": "Formateo, sistema operativo y drivers",
         "falla": "Formateo, sistema operativo y drivers",
-        "estado": "Recepción",
-        "diagnostico": "Pendiente de revisión técnica en taller.",
-        "costo_estimado": null,
-        "actualizado_en": "2026-11-29 20:11",
+        "estado": "Listo para entrega",
+        "diagnostico": "pruebas",
+        "costo_estimado": 350,
+        "actualizado_en": "2026-11-30 16:54",
         "historial": [
             {
                 "estado": "Recepción",
@@ -55,10 +127,224 @@
                 "estado": "Recepción",
                 "nota": "Responsable asignado: Empleado Técnico Prueba (Propietario Prueba)",
                 "fecha": "2026-11-29 20:11"
+            },
+            {
+                "estado": "En espera de autorización",
+                "nota": "Estado: Recepción → En espera de autorización · Costo: $350.00 · Orden: pruebas · Equipo: pruebas · Nota: pruebas (Propietario Prueba)",
+                "fecha": "2026-11-30 16:49"
+            },
+            {
+                "estado": "En reparación",
+                "nota": "Decisión del cliente — Aceptados: Servicio técnico sugerido ($350.00) (Total autorizado: $350.00).",
+                "fecha": "2026-11-30 16:49"
+            },
+            {
+                "estado": "En reparación",
+                "nota": "Responsable asignado: Empleado Técnico Prueba (Propietario Prueba)",
+                "fecha": "2026-11-30 16:49"
+            },
+            {
+                "estado": "En pruebas",
+                "nota": "Estado: En reparación → En pruebas (Propietario Prueba)",
+                "fecha": "2026-11-30 16:50"
+            },
+            {
+                "estado": "En pruebas",
+                "nota": "Responsable asignado: Empleado Técnico Prueba (Propietario Prueba)",
+                "fecha": "2026-11-30 16:50"
+            },
+            {
+                "estado": "En pruebas",
+                "nota": "Diagnóstico actualizado · Orden: pruebas · Equipo: pruebas · Nota: pruebas (Propietario Prueba)",
+                "fecha": "2026-11-30 16:51"
+            },
+            {
+                "estado": "En pruebas",
+                "nota": "Responsable asignado: Empleado Técnico Prueba (Propietario Prueba)",
+                "fecha": "2026-11-30 16:51"
+            },
+            {
+                "estado": "Listo para entrega",
+                "nota": "Estado: En pruebas → Listo para entrega · Orden: pruebas · Equipo: pruebas · Nota: pruebas (Propietario Prueba)",
+                "fecha": "2026-11-30 16:54"
             }
         ],
         "asignado_a_id": 4,
         "asignado_a_nombre": "Empleado Técnico Prueba",
-        "asignado_a_rol": "empleado_tecnico"
+        "asignado_a_rol": "empleado_tecnico",
+        "cotizacion_items": [
+            {
+                "servicio": "Servicio técnico sugerido ($350.00)",
+                "precio": 350,
+                "motivo": "Pendiente de revisión técnica en taller.",
+                "decision": "aceptada"
+            }
+        ],
+        "autorizacion": "Autorizada",
+        "cotizacion_resumen": "Aceptados: Servicio técnico sugerido ($350.00)",
+        "bitacora_orden": [
+            {
+                "detalle": "pruebas",
+                "estado": "En espera de autorización",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 16:49"
+            },
+            {
+                "detalle": "pruebas",
+                "estado": "En pruebas",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 16:51"
+            },
+            {
+                "detalle": "pruebas",
+                "estado": "Listo para entrega",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 16:54"
+            }
+        ],
+        "bitacora_equipo": [
+            {
+                "detalle": "pruebas",
+                "estado": "En espera de autorización",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 16:49"
+            },
+            {
+                "detalle": "pruebas",
+                "estado": "En pruebas",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 16:51"
+            },
+            {
+                "detalle": "pruebas",
+                "estado": "Listo para entrega",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 16:54"
+            }
+        ],
+        "servicios_aceptados": [
+            "Servicio técnico sugerido ($350.00)"
+        ],
+        "servicios_rechazados": [],
+        "fecha_autorizacion": "2026-11-30 16:49"
+    },
+    {
+        "id": "ord_ukpxmrzfe5",
+        "folio": "ORD-2026-QZ7GQ",
+        "cliente_id": "cli_vl392opynu",
+        "cliente_nombre": "Cliente 1",
+        "equipo_id": "eq_qxof9mpj",
+        "equipo": "Laptop DELL DELL Pro 14",
+        "tipo_equipo": "Laptop",
+        "serie": "",
+        "servicio": "Diagnóstico y hardware",
+        "falla": "Diagnóstico y hardware",
+        "estado": "Listo para entrega",
+        "diagnostico": "se recomienda limpieza y sustitucion de pasta termica",
+        "costo_estimado": 300,
+        "actualizado_en": "2026-11-30 19:49",
+        "historial": [
+            {
+                "estado": "Pendiente de recepción",
+                "nota": "Orden generada por el cliente. Detalle: Diagnóstico y hardware",
+                "fecha": "2026-11-30 16:42"
+            },
+            {
+                "fecha": "2026-11-30 16:47",
+                "estado": "Recepción",
+                "autor": "Propietario Prueba",
+                "detalle": "Equipo recibido físicamente en mostrador por Propietario Prueba y turnado a taller. Notas de recepción: incluye cargador"
+            },
+            {
+                "estado": "Recepción",
+                "nota": "Responsable asignado: Sin asignar (Propietario Prueba)",
+                "fecha": "2026-11-30 19:45"
+            },
+            {
+                "estado": "Recepción",
+                "nota": "Responsable asignado: Empleado Técnico Prueba (Propietario Prueba)",
+                "fecha": "2026-11-30 19:45"
+            },
+            {
+                "estado": "En espera de autorización",
+                "nota": "Estado: Recepción → En espera de autorización · Diagnóstico actualizado · Costo: $300.00 · Orden: se recomienda limpieza y sustitucion de pasta termica · Equipo: se recomienda limpieza y sustitucion de pasta termica (Propietario Prueba)",
+                "fecha": "2026-11-30 19:47"
+            },
+            {
+                "estado": "En reparación",
+                "nota": "Decisión del cliente — Aceptados: Servicio técnico sugerido ($300.00) ($300.00) (Total autorizado: $300.00).",
+                "fecha": "2026-11-30 19:47"
+            },
+            {
+                "estado": "En pruebas",
+                "nota": "Estado: En reparación → En pruebas · Orden: Se cambio pasta termica ya se realiza la limpieza preventiva · Equipo: Se cambio pasta termica ya se realiza la limpieza preventiva (Propietario Prueba)",
+                "fecha": "2026-11-30 19:48"
+            },
+            {
+                "estado": "Listo para entrega",
+                "nota": "Estado: En pruebas → Listo para entrega · Orden: Pruebas de rendimiento correctas · Equipo: Pruebas de rendimiento correctas (Propietario Prueba)",
+                "fecha": "2026-11-30 19:49"
+            }
+        ],
+        "recibido_en_mostrador_at": "2026-11-30 16:47",
+        "recibido_por": "Propietario Prueba",
+        "updated_at": "2026-11-30 16:47",
+        "asignado_a_id": 4,
+        "asignado_a_nombre": "Empleado Técnico Prueba",
+        "asignado_a_rol": "empleado_tecnico",
+        "cotizacion_items": [
+            {
+                "servicio": "Servicio técnico sugerido ($300.00)",
+                "precio": 300,
+                "motivo": "se recomienda limpieza y sustitucion de pasta termica",
+                "decision": "pendiente",
+                "estado": "aceptado"
+            }
+        ],
+        "autorizacion": "Autorizada",
+        "cotizacion_resumen": "Aceptados: Servicio técnico sugerido ($300.00) ($300.00)",
+        "bitacora_orden": [
+            {
+                "detalle": "se recomienda limpieza y sustitucion de pasta termica",
+                "estado": "En espera de autorización",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:47"
+            },
+            {
+                "detalle": "Se cambio pasta termica ya se realiza la limpieza preventiva",
+                "estado": "En pruebas",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:48"
+            },
+            {
+                "detalle": "Pruebas de rendimiento correctas",
+                "estado": "Listo para entrega",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:49"
+            }
+        ],
+        "bitacora_equipo": [
+            {
+                "detalle": "se recomienda limpieza y sustitucion de pasta termica",
+                "estado": "En espera de autorización",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:47"
+            },
+            {
+                "detalle": "Se cambio pasta termica ya se realiza la limpieza preventiva",
+                "estado": "En pruebas",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:48"
+            },
+            {
+                "detalle": "Pruebas de rendimiento correctas",
+                "estado": "Listo para entrega",
+                "usuario": "Propietario Prueba",
+                "fecha": "2026-11-30 19:49"
+            }
+        ],
+        "articulos_sugeridos": [],
+        "fecha_autorizacion": "2026-11-30 19:47",
+        "estado_revision_cotizacion": "Aprobada"
     }
 ]

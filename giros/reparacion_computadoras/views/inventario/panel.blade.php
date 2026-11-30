@@ -23,8 +23,11 @@
         .taller-surface { background-color: var(--taller-surface); border: 1px solid var(--taller-border); border-radius: var(--taller-radius); }
     </style>
 </head>
-<body class="min-h-screen p-4 md:p-8 antialiased">
-<div class="max-w-7xl mx-auto space-y-6">
+<body class="min-h-screen antialiased">
+<div class="min-h-screen flex flex-col md:flex-row">
+    @include('taller_computadoras::partials.sidebar_taller')
+    <main class="flex-1 min-w-0 p-5 md:p-8 overflow-y-auto">
+    <div class="max-w-7xl mx-auto space-y-6">
         @php
             $esPropietarioGlobal = isset($usuario) && method_exists($usuario, 'esPropietarioGlobal') ? $usuario->esPropietarioGlobal() : true;
             $sucursalUsuario = (! $esPropietarioGlobal && isset($usuario) && method_exists($usuario, 'sucursalAsignadaId')) ? $usuario->sucursalAsignadaId() : null;
@@ -1405,5 +1408,7 @@ $almacenesVisibles = ($matriz['almacenes'] ?? collect())->filter(function ($alm)
     });
 })();
 </script>
+    </div>
+</div>
 </body>
 </html>

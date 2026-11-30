@@ -23,16 +23,19 @@
         .taller-surface { background-color: var(--taller-surface); border: 1px solid var(--taller-border); border-radius: var(--taller-radius); }
     </style>
 </head>
-<body class="min-h-screen p-4 md:p-8 antialiased">
-<div class="max-w-6xl mx-auto space-y-6">
+<body class="min-h-screen antialiased">
+<div class="min-h-screen flex flex-col md:flex-row">
+    @include('taller_computadoras::partials.sidebar_taller')
+    <main class="flex-1 min-w-0 p-5 md:p-8 overflow-y-auto">
+    <div class="max-w-6xl mx-auto space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4 border-b pb-4" style="border-color: var(--taller-border);">
         <div>
             <p class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--taller-accent);">
-                EXCLUSIVO PROPIETARIO — DOMINIO FIJO @{{ $dominio }}
+                EXCLUSIVO PROPIETARIO — DOMINIO FIJO {{ $dominio ?? "canodevops.local" }}
             </p>
             <h1 class="text-2xl font-bold">Personalizar Correos de Usuarios por Sucursal</h1>
             <p class="text-xs mt-1" style="color: var(--taller-muted);">
-                Puedes personalizar el correo de cada usuario sin modificar su rol ni el dominio @{{ $dominio }}.
+                Puedes personalizar el correo de cada usuario sin modificar su rol ni el dominio {{ $dominio ?? "canodevops.local" }}.
             </p>
         </div>
         <a href="{{ route('taller.computadoras.dashboard') }}" class="px-3 py-2 rounded-lg text-xs taller-surface hover:opacity-90">← Dashboard</a>
@@ -63,7 +66,7 @@
                         <th class="py-2.5 px-3">Usuario</th>
                         <th class="py-2.5 px-3">Rol (fijo)</th>
                         <th class="py-2.5 px-3">Correo actual</th>
-                        <th class="py-2.5 pl-3">Nuevo correo (@{{ $dominio }})</th>
+                        <th class="py-2.5 pl-3">Nuevo correo ({{ $dominio ?? "canodevops.local" }})</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y" style="border-color: var(--taller-border);">
@@ -94,7 +97,7 @@
                                             required
                                             class="px-2.5 py-1.5 bg-transparent text-xs font-mono w-44 focus:outline-none"
                                         >
-                                        <span class="px-2 py-1.5 text-xs font-mono border-l" style="border-color: var(--taller-border); color: var(--taller-muted);">@{{ $dominio }}</span>
+                                        <span class="px-2 py-1.5 text-xs font-mono border-l" style="border-color: var(--taller-border); color: var(--taller-muted);">{{ $dominio ?? "canodevops.local" }}</span>
                                     </div>
                                     <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold" style="background-color: var(--taller-primary); color: #fff;">
                                         Guardar
@@ -106,6 +109,8 @@
                 </tbody>
             </table>
         </div>
+    </div>
+</div>
     </div>
 </div>
 </body>

@@ -110,7 +110,7 @@ class AutogestionTallerController extends Controller
 
     public static function cargarConfiguracionPorAmbito(int $empresaId, string $ambito = 'publica'): array
     {
-        $ambito = in_array($ambito, ['publica', 'internas'], true) ? $ambito : 'publica';
+        $ambito = in_array($ambito, ['publica', 'internas', 'promociones_descuentos'], true) ? $ambito : 'publica';
         $baseConfig = static::cargarConfiguracionPublica($empresaId);
 
         if ($ambito === 'publica') {
@@ -160,7 +160,7 @@ class AutogestionTallerController extends Controller
             : null;
 
         $ambito = (string) $request->query('ambito', $request->input('ambito', 'publica'));
-        $ambito = in_array($ambito, ['publica', 'internas'], true) ? $ambito : 'publica';
+        $ambito = in_array($ambito, ['publica', 'internas', 'promociones_descuentos'], true) ? $ambito : 'publica';
         $tabActivo = (string) $request->query('tab', 'general');
         $tabActivo = in_array($tabActivo, ['general', 'carrusel', 'servicios', 'promociones'], true) ? $tabActivo : 'general';
 
@@ -185,7 +185,7 @@ class AutogestionTallerController extends Controller
     public function updateGeneral(Request $request): RedirectResponse
     {
         $ambito = (string) $request->input('ambito', 'publica');
-        $ambito = in_array($ambito, ['publica', 'internas'], true) ? $ambito : 'publica';
+        $ambito = in_array($ambito, ['publica', 'internas', 'promociones_descuentos'], true) ? $ambito : 'publica';
 
         $datos = $request->validate([
             'nombre' => ['required', 'string', 'max:150'],
@@ -477,5 +477,205 @@ class AutogestionTallerController extends Controller
         return redirect()
             ->route('taller.computadoras.autogestion', ['ambito' => 'publica', 'tab' => 'promociones'])
             ->with('status', 'Promoción eliminada.');
+    }
+
+                public function guardarReglasDescuentoPos(\Illuminate\Http\Request $request)
+    {
+        $datos = $request->validate([
+            'combo_id' => ['nullable', 'string', 'max:80'],
+            'combo_nombre' => ['required', 'string', 'max:140'],
+            'combo_descripcion' => ['nullable', 'string', 'max:250'],
+            'combo_tipo' => ['required', 'in:2x1,segundo_al_porcentaje,descuento_porcentaje,descuento_monto_fijo,precio_fijo_combo,primera_orden'],
+            'combo_valor' => ['nullable', 'numeric', 'min:0'],
+            'combo_precio' => ['nullable', 'numeric', 'min:0'],
+            'combo_tope' => ['nullable', 'numeric', 'min:0'],
+            'combo_primera_modo' => ['nullable', 'in:porcentaje,monto_fijo'],
+            'combo_cupon' => ['nullable', 'string', 'max:50'],
+            'combo_dias' => ['nullable', 'array'],
+            'combo_hora_inicio' => ['nullable', 'string', 'max:10'],
+            'combo_hora_fin' => ['nullable', 'string', 'max:10'],
+            'combo_fecha_inicio' => ['nullable', 'string', 'max:30'],
+            'combo_fecha_fin' => ['nullable', 'string', 'max:30'],
+            'combo_items' => ['nullable', 'array'],
+            'combo_categoria' => ['nullable', 'string', 'max:120'],
+            'combo_sucursales' => ['nullable', 'array'],
+        ]);
+
+        $usuario = \Illuminate\Support\Facades\Auth::user(); $empresaId = (int) ($usuario->empresa_id ?? $request->session()->get('taller_empresa_id', 1) ?: 1);
+        $rutaJson = storage_path('app/taller_computadoras/promos_descuentos_' . preg_replace('/[^a-zA-Z0-9_-]/', '_', (string) $empresaId) . '.json');
+        if (! is_dir(dirname($rutaJson))) {
+            @mkdir(dirname($rutaJson), 0775, true);
+        }
+
+        $actual = file_exists($rutaJson) ? (json_decode(file_get_contents($rutaJson), true) ?: []) : [];
+        $combos = is_array($actual['combos'] ?? null) ? $actual['combos'] : [];
+
+        $tipo = (string) $datos['combo_tipo'];
+        $valorDesc = isset($datos['combo_valor']) && $datos['combo_valor'] !== ''
+            ? round((float) $datos['combo_valor'], 2)
+            : ($tipo === '2x1' ? 100.0 : 0.0);
+
+        $precioCombo = isset($datos['combo_precio']) && $datos['combo_precio'] !== ''
+            ? round((float) $datos['combo_precio'], 2)
+            : null;
+
+        $tope = isset($datos['combo_tope']) && $datos['combo_tope'] !== ''
+            ? round((float) $datos['combo_tope'], 2)
+            : null;
+
+        $primeraModo = (string) ($datos['combo_primera_modo'] ?? 'porcentaje');
+        $diasSel = array_values(array_unique(array_map('intval', $datos['combo_dias'] ?? [0, 1, 2, 3, 4, 5, 6])));
+        $itemsSel = array_values(array_unique(array_filter(array_map('trim', (array) ($datos['combo_items'] ?? [])))));
+        $sucsSel = array_values(array_unique(array_filter(array_map('strval', (array) ($datos['combo_sucursales'] ?? [])))));
+
+        $comboEditId = trim((string) ($datos['combo_id'] ?? ''));
+        $registro = [
+            'id' => $comboEditId !== '' ? $comboEditId : ('cmb_' . uniqid()),
+            'nombre' => trim((string) $datos['combo_nombre']),
+            'descripcion' => trim((string) ($datos['combo_descripcion'] ?? '')),
+            'tipo' => $tipo,
+            'valor' => $valorDesc,
+            'precio_combo' => $precioCombo,
+            'tope' => $tope,
+            'primera_modo' => $primeraModo,
+            'cupon' => strtoupper(trim((string) ($datos['combo_cupon'] ?? ''))),
+            'dias_semana' => $diasSel,
+            'hora_inicio' => trim((string) ($datos['combo_hora_inicio'] ?? '')),
+            'hora_fin' => trim((string) ($datos['combo_hora_fin'] ?? '')),
+            'fecha_inicio' => trim((string) ($datos['combo_fecha_inicio'] ?? '')),
+            'fecha_fin' => trim((string) ($datos['combo_fecha_fin'] ?? '')),
+            'items' => $itemsSel,
+            'categoria' => trim((string) ($datos['combo_categoria'] ?? '')),
+            'sucursales' => $sucsSel,
+            'solo_primera_orden' => $tipo === 'primera_orden',
+            'activo' => true,
+        ];
+
+        if ($comboEditId !== '') {
+            $encontrado = false;
+            foreach ($combos as $idx => $c) {
+                if ((string) ($c['id'] ?? '') === $comboEditId) {
+                    $registro['activo'] = (bool) ($c['activo'] ?? true);
+                    $combos[$idx] = $registro;
+                    $encontrado = true;
+                    break;
+                }
+            }
+            if (! $encontrado) {
+                $combos[] = $registro;
+            }
+        } else {
+            $combos[] = $registro;
+        }
+
+        // Sincronizar también campos legacy de primera_orden para compatibilidad con POS
+        $primeraActiva = false;
+        $primeraTipo = 'porcentaje';
+        $primeraValor = 0;
+        $primeraTope = null;
+        $primeraSucs = [];
+        foreach ($combos as $c) {
+            if (($c['tipo'] ?? '') === 'primera_orden' && ($c['activo'] ?? true)) {
+                $primeraActiva = true;
+                $primeraTipo = (string) ($c['primera_modo'] ?? 'porcentaje');
+                $primeraValor = (float) ($c['valor'] ?? 0);
+                $primeraTope = $c['tope'] ?? null;
+                $primeraSucs = (array) ($c['sucursales'] ?? []);
+                break;
+            }
+        }
+
+        $nuevaCfg = [
+            'primera_orden_activa' => $primeraActiva,
+            'primera_orden_tipo' => $primeraTipo,
+            'primera_orden_valor' => $primeraValor,
+            'primera_orden_tope' => $primeraTope,
+            'primera_orden_sucursales' => $primeraSucs,
+            'combos' => array_values($combos),
+            'actualizado_en' => now()->toDateTimeString(),
+        ];
+
+        file_put_contents($rutaJson, json_encode($nuevaCfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+        return redirect()
+            ->route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos'])
+            ->with('status', 'Promoción / descuento guardado correctamente.');
+    }
+
+    
+
+    
+
+    public function actualizarComboPos(\Illuminate\Http\Request $request, string $comboId)
+    {
+        $usuario = \Illuminate\Support\Facades\Auth::user(); $empresaId = (int) ($usuario->empresa_id ?? $request->session()->get('taller_empresa_id', 1) ?: 1);
+        $rutaJson = storage_path('app/taller_computadoras/promos_descuentos_' . preg_replace('/[^a-zA-Z0-9_-]/', '_', (string) $empresaId) . '.json');
+        $actual = file_exists($rutaJson) ? (json_decode(file_get_contents($rutaJson), true) ?: []) : [];
+        $combos = is_array($actual['combos'] ?? null) ? $actual['combos'] : [];
+
+        foreach ($combos as $idx => $cmb) {
+            if ((string) ($cmb['id'] ?? '') === $comboId) {
+                if ($request->has('toggle_activo')) {
+                    $combos[$idx]['activo'] = ! (bool) ($cmb['activo'] ?? true);
+                } else {
+                    $combos[$idx]['activo'] = $request->boolean('activo', true);
+                }
+                break;
+            }
+        }
+
+        $actual['combos'] = array_values($combos);
+        $actual['actualizado_en'] = now()->toDateTimeString();
+        file_put_contents($rutaJson, json_encode($actual, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+        return redirect()
+            ->route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos'])
+            ->with('status', 'Estado de la promoción / combo actualizado.');
+    }
+
+    
+
+        public function eliminarComboPos(\Illuminate\Http\Request $request, string $comboId)
+    {
+        $usuario = \Illuminate\Support\Facades\Auth::user();
+        $empresaId = (int) ($usuario->empresa_id ?? $request->session()->get('taller_empresa_id', 1) ?: 1);
+        $rutaJson = storage_path('app/taller_computadoras/promos_descuentos_' . $empresaId . '.json');
+
+        $actual = file_exists($rutaJson) ? (json_decode(file_get_contents($rutaJson), true) ?: []) : [];
+        $combos = is_array($actual['combos'] ?? null) ? $actual['combos'] : [];
+
+        if ($comboId === 'cmb_primera_orden_default') {
+            $actual['primera_orden_activa'] = false;
+        }
+
+        $combosFiltrados = array_values(array_filter($combos, function ($cmb) use ($comboId) {
+            return (string) ($cmb['id'] ?? '') !== $comboId;
+        }));
+
+        $actual['combos'] = $combosFiltrados;
+
+        // Recalcular estado de 1.ª orden si se eliminó o pausó la regla de primera orden
+        $quedaActivaPrimera = false;
+        foreach ($combosFiltrados as $c) {
+            if (($c['tipo'] ?? '') === 'primera_orden' && ($c['activo'] ?? true)) {
+                $quedaActivaPrimera = true;
+                break;
+            }
+        }
+        if ($comboId === 'cmb_primera_orden_default' || ! $quedaActivaPrimera) {
+            if ($comboId === 'cmb_primera_orden_default') {
+                $actual['primera_orden_activa'] = false;
+            }
+        }
+
+        $actual['actualizado_en'] = now()->toDateTimeString();
+        if (! is_dir(dirname($rutaJson))) {
+            @mkdir(dirname($rutaJson), 0775, true);
+        }
+        file_put_contents($rutaJson, json_encode($actual, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+        return redirect()
+            ->route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos'])
+            ->with('status', 'Promoción / descuento eliminado.');
     }
 }
