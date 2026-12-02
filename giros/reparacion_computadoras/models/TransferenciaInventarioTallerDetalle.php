@@ -1,5 +1,19 @@
 <?php
 
+/**
+ * ============================================================================
+ * Modelo de Detalle de Transferencia de Inventario del Taller
+ * (TransferenciaInventarioTallerDetalle) — ERP Multitenant
+ * ============================================================================
+ * Representa una línea o partida individual dentro de una transferencia de
+ * inventario, registrando cantidades solicitadas, despachadas y recibidas, así
+ * como costo unitario y subtotal en el giro de reparación de computadoras:
+ * - Conexión dinámica mediante `UsaConexionTallerReparacion`, asignación masiva
+ *   (`$fillable`) y casts enteros y decimales.
+ * - Relaciones Eloquent hacia la transferencia padre (`transferencia`) y el
+ *   producto o refacción transferido (`producto`).
+ */
+
 namespace Giros\ReparacionComputadoras\Models;
 
 use Illuminate\Database\Eloquent\Model;
@@ -8,6 +22,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class TransferenciaInventarioTallerDetalle extends Model
 {
     use UsaConexionTallerReparacion;
+
+    // ------------------------------------------------------------------------
+    // Configuración de tabla, asignación masiva y casts
+    // ------------------------------------------------------------------------
 
     protected $table = 'transferencia_inventario_taller_detalles';
 
@@ -36,11 +54,21 @@ class TransferenciaInventarioTallerDetalle extends Model
         ];
     }
 
+    // ------------------------------------------------------------------------
+    // Relaciones Eloquent
+    // ------------------------------------------------------------------------
+
+    /**
+     * Obtiene la transferencia de inventario a la que pertenece este detalle.
+     */
     public function transferencia(): BelongsTo
     {
         return $this->belongsTo(TransferenciaInventarioTaller::class, 'transferencia_inventario_taller_id');
     }
 
+    /**
+     * Obtiene el producto o refacción asociado a esta línea de transferencia.
+     */
     public function producto(): BelongsTo
     {
         return $this->belongsTo(ProductoTaller::class, 'producto_id');

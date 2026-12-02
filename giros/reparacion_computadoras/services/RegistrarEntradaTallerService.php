@@ -1,5 +1,23 @@
 <?php
 
+/**
+ * ============================================================================
+ * Servicio de Registro de Entradas y Recepciones de Inventario del Taller
+ * (RegistrarEntradaTallerService) — ERP Multitenant
+ * ============================================================================
+ * Procesa recepciones o entradas de inventario de una o varias líneas sobre un
+ * almacén del giro de reparación de computadoras:
+ * - Validación de permisos del operador, normalización de líneas y validación
+ *   de almacén, sucursal, tipo, motivos, duplicados y productos (`ejecutar`,
+ *   `normalizarDatos`, `validar`).
+ * - Bloqueo pesimista ordenado (`lockForUpdate`), creación del encabezado
+ *   `RecepcionInventarioTaller` y sus líneas `RecepcionInventarioTallerDetalle`.
+ * - Actualización o creación de `ExistenciaAlmacenTaller` recalculando el
+ *   costo promedio ponderado y registro inmutable en `MovimientoInventarioTaller`.
+ * - Generación de folios únicos de recepción y movimiento (`generarFolioRecepcion`,
+ *   `generarFolioMovimiento`) y normalización decimal (`normalizarDecimal`).
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Giros\ReparacionComputadoras\Models\AlmacenTaller;
@@ -16,6 +34,10 @@ use Illuminate\Validation\ValidationException;
 
 class RegistrarEntradaTallerService
 {
+    // ------------------------------------------------------------------------
+    // Ejecución transaccional de entradas y recálculo de costo promedio
+    // ------------------------------------------------------------------------
+
     /**
      * Registra una recepción/entrada de una o varias líneas en un almacén,
      * recalculando el costo promedio ponderado y registrando movimientos inmutables.
@@ -38,6 +60,7 @@ class RegistrarEntradaTallerService
         $this->validar($almacen, $datosNormalizados);
 
         return DB::connection('taller_rep_db')->transaction(function () use ($almacen, $usuario, $datosNormalizados): RecepcionInventarioTaller {
+            // Bloquear almacén y productos en orden ascendente de ID para prevenir deadlocks
             /** @var AlmacenTaller $almacenBloqueado */
             $almacenBloqueado = AlmacenTaller::query()
                 ->with('sucursal')
@@ -53,6 +76,7 @@ class RegistrarEntradaTallerService
                 ->lockForUpdate()
                 ->get();
 
+            // Revalidar estado bajo bloqueo antes de persistir cambios
             $this->validar($almacenBloqueado, $datosNormalizados);
 
             $grupoId = (string) Str::uuid();
@@ -71,6 +95,7 @@ class RegistrarEntradaTallerService
                 default => MovimientoInventarioTaller::TIPO_ENTRADA,
             };
 
+            // Crear encabezado de recepción de inventario
             /** @var RecepcionInventarioTaller $recepcion */
             $recepcion = RecepcionInventarioTaller::query()->create([
                 'empresa_id' => 1,
@@ -86,6 +111,7 @@ class RegistrarEntradaTallerService
                 'recibido_at' => $recibidoAt,
             ]);
 
+            // Procesar cada línea: detalle, existencia con costo promedio ponderado y kárdex
             foreach ($datosNormalizados['lineas'] as $linea) {
                 $productoId = $linea['producto_id'];
                 $cantidadEntrada = $linea['cantidad'];
@@ -163,7 +189,14 @@ class RegistrarEntradaTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Normalización y validación de datos de entrada
+    // ------------------------------------------------------------------------
+
     /**
+     * Normaliza el tipo, referencia, motivo y líneas de recepción calculando
+     * subtotales con precisión de 4 decimales.
+     *
      * @param  array<string, mixed>  $datos
      * @return array{
      *     tipo: string,
@@ -219,6 +252,10 @@ class RegistrarEntradaTallerService
         ];
     }
 
+    /**
+     * Convierte y formatea un valor numérico a cadena decimal de 4 posiciones,
+     * o devuelve cadena vacía si no es un número finito válido.
+     */
     private function normalizarDecimal(mixed $valor): string
     {
         if (! is_int($valor) && ! is_float($valor) && ! is_string($valor)) {
@@ -234,6 +271,9 @@ class RegistrarEntradaTallerService
     }
 
     /**
+     * Valida la integridad operativa del almacén, sucursal, tipo de entrada,
+     * campos descriptivos y líneas/productos involucrados.
+     *
      * @param  array{
      *     tipo: string,
      *     referencia_externa: string|null,
@@ -331,11 +371,21 @@ class RegistrarEntradaTallerService
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Generación de folios únicos de recepción y movimiento
+    // ------------------------------------------------------------------------
+
+    /**
+     * Genera un folio único con timestamp y sufijo aleatorio para recepciones.
+     */
     private function generarFolioRecepcion(): string
     {
         return 'REC-' . now()->format('YmdHisv') . '-' . Str::upper(Str::random(6));
     }
 
+    /**
+     * Genera un folio único con timestamp y sufijo aleatorio para movimientos.
+     */
     private function generarFolioMovimiento(): string
     {
         return 'MOV-' . now()->format('YmdHisv') . '-' . Str::upper(Str::random(6));

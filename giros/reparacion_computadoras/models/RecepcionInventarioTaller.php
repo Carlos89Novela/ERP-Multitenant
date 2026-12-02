@@ -1,5 +1,21 @@
 <?php
 
+/**
+ * ============================================================================
+ * Modelo de Recepción de Inventario del Taller
+ * (RecepcionInventarioTaller) — ERP Multitenant
+ * ============================================================================
+ * Representa el encabezado de una entrada o recepción de inventario (compra,
+ * recepción general, devolución o ajuste positivo) en el giro de reparación
+ * de computadoras:
+ * - Constantes de tipos de recepción (`TIPO_COMPRA`, `TIPO_RECEPCION`,
+ *   `TIPO_DEVOLUCION`, `TIPO_AJUSTE_POSITIVO`) y helper `tiposPermitidos()`.
+ * - Conexión dinámica mediante `UsaConexionTallerReparacion`, asignación masiva
+ *   (`$fillable`) y casts enteros, decimales y de fecha/hora.
+ * - Relaciones Eloquent hacia el almacén receptor (`almacen`) y las líneas o
+ *   partidas detalladas (`detalles`).
+ */
+
 namespace Giros\ReparacionComputadoras\Models;
 
 use Illuminate\Database\Eloquent\Model;
@@ -10,6 +26,10 @@ class RecepcionInventarioTaller extends Model
 {
     use UsaConexionTallerReparacion;
 
+    // ------------------------------------------------------------------------
+    // Constantes de tipos de recepción de inventario
+    // ------------------------------------------------------------------------
+
     public const TIPO_COMPRA = 'compra';
 
     public const TIPO_RECEPCION = 'recepcion';
@@ -17,6 +37,10 @@ class RecepcionInventarioTaller extends Model
     public const TIPO_DEVOLUCION = 'devolucion';
 
     public const TIPO_AJUSTE_POSITIVO = 'ajuste_positivo';
+
+    // ------------------------------------------------------------------------
+    // Configuración de tabla, asignación masiva y casts
+    // ------------------------------------------------------------------------
 
     protected $table = 'recepciones_inventario_taller';
 
@@ -46,7 +70,13 @@ class RecepcionInventarioTaller extends Model
         ];
     }
 
+    // ------------------------------------------------------------------------
+    // Catálogo de tipos permitidos y relaciones Eloquent
+    // ------------------------------------------------------------------------
+
     /**
+     * Devuelve la lista de tipos de recepción válidos para este modelo.
+     *
      * @return list<string>
      */
     public static function tiposPermitidos(): array
@@ -59,11 +89,17 @@ class RecepcionInventarioTaller extends Model
         ];
     }
 
+    /**
+     * Obtiene el almacén donde se registró la recepción de inventario.
+     */
     public function almacen(): BelongsTo
     {
         return $this->belongsTo(AlmacenTaller::class, 'almacen_id');
     }
 
+    /**
+     * Obtiene las líneas o partidas de productos asociadas a la recepción.
+     */
     public function detalles(): HasMany
     {
         return $this->hasMany(RecepcionInventarioTallerDetalle::class, 'recepcion_inventario_taller_id');

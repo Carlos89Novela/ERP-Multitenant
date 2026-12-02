@@ -1,13 +1,37 @@
 <?php
 
+/**
+ * ============================================================================
+ * Migración de Bolsa de Timbres, Asignaciones y Monitoreo — ERP Multitenant
+ * ============================================================================
+ * Crea las tablas de control de inventario fiscal (timbres CFDI) y telemetría
+ * operativa por empresa:
+ * - `bolsa_timbres_lotes`: lotes comprados a proveedores con cantidades,
+ *   disponibilidad, costo unitario y folio único.
+ * - `asignaciones_timbres`: trazabilidad de timbres asignados desde un lote
+ *   hacia una empresa, saldo posterior y operador responsable.
+ * - `monitoreo_servicios_empresa`: telemetría técnica de disponibilidad,
+ *   estado de timbres, latencia y latidos sin acceder a datos operativos del
+ *   cliente.
+ */
+
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // ------------------------------------------------------------------------
+    // Creación de tablas de timbres y monitoreo (up)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Ejecuta la migración creando `bolsa_timbres_lotes`,
+     * `asignaciones_timbres` y `monitoreo_servicios_empresa`.
+     */
     public function up(): void
     {
+        // Lotes de compra de timbres disponibles en la bolsa global de plataforma
         Schema::create('bolsa_timbres_lotes', function (Blueprint $table) {
             $table->id();
             $table->string('folio_compra', 80)->unique();
@@ -20,6 +44,7 @@ return new class extends Migration
             $table->timestamps();
         });
 
+        // Historial de asignaciones de timbres hacia cada empresa
         Schema::create('asignaciones_timbres', function (Blueprint $table) {
             $table->id();
             $table->foreignId('empresa_id')->constrained('empresas')->cascadeOnDelete();
@@ -31,12 +56,16 @@ return new class extends Migration
             $table->timestamps();
         });
 
-        // Telemetria tecnica y de servicio por empresa: sin acceso a datos operativos del cliente
+        // Telemetría técnica y de servicio por empresa: sin acceso a datos operativos del cliente
         Schema::create('monitoreo_servicios_empresa', function (Blueprint $table) {
             $table->id();
             $table->foreignId('empresa_id')->unique()->constrained('empresas')->cascadeOnDelete();
+
+            // Estados operativos de página y timbres
             $table->string('estado_pagina', 24)->default('activo'); // activo | degradado | inactivo
             $table->string('estado_timbres', 24)->default('ok'); // ok | bajo | agotado
+
+            // Métricas de saldo, latencia, páginas activas y latidos
             $table->unsignedInteger('timbres_reportados')->default(0);
             $table->unsignedInteger('latencia_ms')->nullable();
             $table->unsignedSmallInteger('paginas_activas_count')->default(0);
@@ -46,6 +75,14 @@ return new class extends Migration
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Reversión de migración (down)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Revierte la migración eliminando las tablas en orden inverso a sus
+     * dependencias de clave foránea.
+     */
     public function down(): void
     {
         Schema::dropIfExists('monitoreo_servicios_empresa');

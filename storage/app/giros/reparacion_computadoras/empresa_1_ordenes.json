@@ -10,10 +10,10 @@
         "serie": "",
         "servicio": "Diagnóstico y hardware",
         "falla": "Diagnóstico y hardware — La Laptop se encuentra muy lenta me gustaria un diagnostico",
-        "estado": "Listo para entrega",
+        "estado": "Entregado",
         "diagnostico": "Se detecta daños en el disco, es necesario cambio e intalación de programas",
         "costo_estimado": 1230,
-        "actualizado_en": "2026-11-30 19:31",
+        "actualizado_en": "2026-12-02 16:31",
         "historial": [
             {
                 "estado": "Recepción",
@@ -44,6 +44,11 @@
                 "estado": "Listo para entrega",
                 "nota": "Estado: En pruebas → Listo para entrega · Orden: Se realizo el cambio e instalación de programas y pasaron las pruebas · Equipo: Se realizo el cambio e instalación de programas y pasaron las pruebas (Propietario Prueba)",
                 "fecha": "2026-11-30 19:31"
+            },
+            {
+                "estado": "Entregado",
+                "nota": "Orden cobrada en POS (POS-20261202-163151-OHNX) por $984.00 y entregada al cliente por Propietario Prueba.",
+                "fecha": "2026-12-02 16:31"
             }
         ],
         "asignado_a_id": 4,
@@ -100,7 +105,11 @@
                 "usuario": "Propietario Prueba",
                 "fecha": "2026-11-30 19:31"
             }
-        ]
+        ],
+        "fecha_entrega": "2026-12-02 16:31",
+        "cobrado_en_pos_folio": "POS-20261202-163151-OHNX",
+        "cobrado_por": "Propietario Prueba",
+        "costo_final": 984
     },
     {
         "id": "ord_oulmcuftlc",
@@ -113,10 +122,10 @@
         "serie": "",
         "servicio": "Formateo, sistema operativo y drivers",
         "falla": "Formateo, sistema operativo y drivers",
-        "estado": "Listo para entrega",
+        "estado": "Entregado",
         "diagnostico": "pruebas",
         "costo_estimado": 350,
-        "actualizado_en": "2026-11-30 16:54",
+        "actualizado_en": "2026-12-02 19:18",
         "historial": [
             {
                 "estado": "Recepción",
@@ -167,6 +176,11 @@
                 "estado": "Listo para entrega",
                 "nota": "Estado: En pruebas → Listo para entrega · Orden: pruebas · Equipo: pruebas · Nota: pruebas (Propietario Prueba)",
                 "fecha": "2026-11-30 16:54"
+            },
+            {
+                "estado": "Entregado",
+                "nota": "Orden cobrada en POS (POS-20261202-191801-RKN8) por $350.00 y entregada al cliente por Propietario Prueba.",
+                "fecha": "2026-12-02 19:18"
             }
         ],
         "asignado_a_id": 4,
@@ -226,7 +240,11 @@
             "Servicio técnico sugerido ($350.00)"
         ],
         "servicios_rechazados": [],
-        "fecha_autorizacion": "2026-11-30 16:49"
+        "fecha_autorizacion": "2026-11-30 16:49",
+        "fecha_entrega": "2026-12-02 19:18",
+        "cobrado_en_pos_folio": "POS-20261202-191801-RKN8",
+        "cobrado_por": "Propietario Prueba",
+        "costo_final": 350
     },
     {
         "id": "ord_ukpxmrzfe5",
@@ -239,10 +257,10 @@
         "serie": "",
         "servicio": "Diagnóstico y hardware",
         "falla": "Diagnóstico y hardware",
-        "estado": "Listo para entrega",
+        "estado": "Entregado",
         "diagnostico": "se recomienda limpieza y sustitucion de pasta termica",
         "costo_estimado": 300,
-        "actualizado_en": "2026-11-30 19:49",
+        "actualizado_en": "2026-12-02 19:18",
         "historial": [
             {
                 "estado": "Pendiente de recepción",
@@ -284,6 +302,11 @@
                 "estado": "Listo para entrega",
                 "nota": "Estado: En pruebas → Listo para entrega · Orden: Pruebas de rendimiento correctas · Equipo: Pruebas de rendimiento correctas (Propietario Prueba)",
                 "fecha": "2026-11-30 19:49"
+            },
+            {
+                "estado": "Entregado",
+                "nota": "Orden cobrada en POS (POS-20261202-191821-ORGZ) por $300.00 y entregada al cliente por Propietario Prueba.",
+                "fecha": "2026-12-02 19:18"
             }
         ],
         "recibido_en_mostrador_at": "2026-11-30 16:47",
@@ -345,6 +368,10 @@
         ],
         "articulos_sugeridos": [],
         "fecha_autorizacion": "2026-11-30 19:47",
-        "estado_revision_cotizacion": "Aprobada"
+        "estado_revision_cotizacion": "Aprobada",
+        "fecha_entrega": "2026-12-02 19:18",
+        "cobrado_en_pos_folio": "POS-20261202-191821-ORGZ",
+        "cobrado_por": "Propietario Prueba",
+        "costo_final": 300
     }
 ]

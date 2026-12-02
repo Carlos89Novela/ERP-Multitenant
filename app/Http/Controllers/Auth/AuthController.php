@@ -1,5 +1,15 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador de Autenticación — ERP Multitenant
+ * ============================================================================
+ * Gestiona el inicio y cierre de sesión tanto para operadores de plataforma
+ * (guard `web`) como para usuarios de empresas por giro comercial (guard `empresa`),
+ * resolviendo el contexto de empresa por slug o dominio y configurando
+ * dinámicamente la conexión de base de datos del giro correspondiente.
+ */
+
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
@@ -17,8 +27,17 @@ use Illuminate\View\View;
 
 class AuthController extends Controller
 {
+    // ------------------------------------------------------------------------
+    // Resolución de contexto de empresa y redirección post-login
+    // ------------------------------------------------------------------------
+
+    /**
+     * Resuelve la empresa activa a partir del slug explícito (ruta o query)
+     * o bien del dominio personalizado del host actual.
+     */
     private function resolverEmpresaPorContexto(Request $request, ?string $slug = null): ?Empresa
     {
+        // Prioridad 1: slug recibido por parámetro de ruta o query string `?empresa=`
         $slugEmpresa = trim((string) ($slug ?: $request->query('empresa', '')));
         if ($slugEmpresa !== '') {
             return Empresa::query()
@@ -27,6 +46,7 @@ class AuthController extends Controller
                 ->firstOrFail();
         }
 
+        // Prioridad 2: dominio configurado en la tabla `empresas` (excluyendo hosts locales)
         $host = preg_replace('/:\d+$/', '', mb_strtolower((string) $request->getHost()));
         if ($host !== '' && ! in_array($host, ['127.0.0.1', 'localhost', '::1'], true)) {
             if (Schema::hasColumn('empresas', 'dominio')) {
@@ -34,6 +54,7 @@ class AuthController extends Controller
                     ->where('activa', true)
                     ->whereRaw('LOWER(dominio) = ?', [$host])
                     ->first();
+
                 if ($porDominio) {
                     return $porDominio;
                 }
@@ -43,12 +64,18 @@ class AuthController extends Controller
         return null;
     }
 
+    /**
+     * Determina la ruta de destino tras autenticar a un usuario de empresa,
+     * priorizando el cambio obligatorio de contraseña y el rol/giro comercial.
+     */
     private function redirigirPostLoginEmpresa(Empresa $empresa, UsuarioGiro $usuarioGiro): RedirectResponse
     {
+        // Bloquear navegación normal si el usuario tiene contraseña temporal pendiente
         if ((bool) ($usuarioGiro->debe_cambiar_password ?? false)) {
             return redirect()->route('empresa.password.forzoso');
         }
 
+        // Redirección específica para el giro de reparación de computadoras
         if ($empresa->giro_comercial === 'reparacion_computadoras') {
             if (($usuarioGiro->rol_empresa ?? '') === 'mostrador') {
                 return redirect()->route('giro.computadoras.ordenes');
@@ -60,6 +87,14 @@ class AuthController extends Controller
         return redirect()->route('empresa.portal');
     }
 
+    // ------------------------------------------------------------------------
+    // Vistas y acciones de autenticación (login / logout)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Muestra la vista de inicio de sesión aplicando la plantilla visual de la
+     * empresa (si existe contexto) o la plantilla general de plataforma.
+     */
     public function showLogin(Request $request, ?string $slug = null): View
     {
         $empresa = $this->resolverEmpresaPorContexto($request, $slug);
@@ -91,6 +126,12 @@ class AuthController extends Controller
         ]);
     }
 
+    /**
+     * Procesa las credenciales de acceso según el contexto:
+     * A) Empresa definida (slug o dominio) -> valida contra la BD del giro de esa empresa.
+     * B) Login global sin empresa -> intenta autenticar como operador de plataforma (`web`).
+     * C) Fallback global -> busca el correo entre las empresas activas y sus BDs de giro.
+     */
     public function login(Request $request, ?string $slug = null): RedirectResponse
     {
         $credentials = $request->validate([
@@ -121,6 +162,7 @@ class AuthController extends Controller
                     ->withErrors(['email' => 'La empresa seleccionada no está disponible.']);
             }
 
+            // Configurar conexión dinámica hacia la base de datos del giro de la empresa
             $connGiro = UsuarioGiro::conexionPorGiro($empresa->giro_comercial);
             Config::set('database.connections.usuario_giro_runtime', config("database.connections.{$connGiro}"));
             DB::purge('usuario_giro_runtime');
@@ -184,7 +226,7 @@ class AuthController extends Controller
                 Auth::guard('empresa')->login($ug, $request->boolean('remember'));
                 $request->session()->regenerate();
                 $request->session()->put('giro_conexion_activa', $connGiro);
-            $request->session()->put('empresa_slug_activa', $empresa->slug);
+                $request->session()->put('empresa_slug_activa', $emp->slug);
 
                 return $this->redirigirPostLoginEmpresa($emp, $ug);
             }
@@ -195,9 +237,14 @@ class AuthController extends Controller
             ->withErrors(['email' => 'Credenciales inválidas.']);
     }
 
+    /**
+     * Cierra la sesión activa en los guards correspondientes, limpia las claves
+     * de sesión del tenant y redirige al login de la empresa o al login general.
+     */
     public function logout(Request $request): RedirectResponse
     {
         $empresaSlug = null;
+
         if (Auth::guard('empresa')->check()) {
             $empId = Auth::guard('empresa')->user()->empresa_id;
             $empresaSlug = Empresa::query()->where('id', $empId)->value('slug');

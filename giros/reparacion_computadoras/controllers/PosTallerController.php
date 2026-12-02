@@ -1,5 +1,26 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador de Punto de Venta (POS) del Taller de Computadoras
+ * (PosTallerController) — ERP Multitenant
+ * ============================================================================
+ * Administra la operación de mostrador, cobro, recepción de equipos y cierre
+ * de órdenes en el punto de venta del giro de reparación de computadoras:
+ * - Renderizado del panel POS (`index`) con almacenes filtrados por
+ *   sucursal/rol, productos y existencias disponibles, ventas recientes,
+ *   consulta de ticket activo y órdenes pendientes de recepción o listas para
+ *   entrega.
+ * - Registro transaccional de ventas (`store`), validación de carrito,
+ *   datos fiscales, pagos simples o mixtos (máximo 2 partes y claves SAT),
+ *   descuento de inventario (`SalidasYConsumosTallerService`), registro de
+ *   detalles y cierre automático de orden vinculada.
+ * - Recepción física de equipos en mostrador (`recibirOrden`) y cierre de
+ *   órdenes al cobrar en POS (`cerrarOrdenAlCobrarEnPos`).
+ * - Resolución de empresa, dominio, configuración interna y órdenes desde
+ *   almacenamiento/base de datos.
+ */
+
 namespace Giros\ReparacionComputadoras\Controllers;
 
 use Giros\ReparacionComputadoras\Models\AlmacenTaller;
@@ -17,6 +38,14 @@ use Illuminate\View\View;
 
 class PosTallerController
 {
+    // ------------------------------------------------------------------------
+    // Vista principal del punto de venta (POS)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Carga los catálogos, existencias, ventas recientes, ticket activo y
+     * órdenes relevantes para renderizar el panel POS del taller.
+     */
     public function index(Request $request, SalidasYConsumosTallerService $salidasService): View
     {
         /** @var UsuarioTaller $usuario */
@@ -32,6 +61,7 @@ class PosTallerController
         $esPropietario = $usuario->esPropietarioGlobal();
         $sucursalFijaId = $usuario->sucursalAsignadaId();
 
+        // Consultar almacenes físicos activos habilitados para existencias
         $almacenesQuery = AlmacenTaller::query()
             ->with('sucursal')
             ->where('activo', true)
@@ -50,6 +80,7 @@ class PosTallerController
             $almacenSeleccionadoId = (int) ($almacenes->first()?->id ?? 0);
         }
 
+        // Mapear existencias disponibles por producto para el almacén seleccionado
         $existencias = $almacenSeleccionadoId > 0
             ? ExistenciaAlmacenTaller::query()
                 ->where('almacen_id', $almacenSeleccionadoId)
@@ -65,6 +96,7 @@ class PosTallerController
             ->map(function (ProductoTaller $p) use ($existencias) {
                 $ex = $existencias->get($p->id);
                 $disponible = $ex ? max(0.0, (float) $ex->cantidadDisponible()) : 0.0;
+
                 return [
                     'id' => (int) $p->id,
                     'sku' => (string) ($p->sku ?? ''),
@@ -77,6 +109,7 @@ class PosTallerController
             })
             ->values();
 
+        // Consultar ventas POS recientes filtradas por sucursal si aplica
         $ventasRecientes = $db->table('ventas_pos_taller as v')
             ->leftJoin('almacenes_taller as a', 'a.id', '=', 'v.almacen_id')
             ->leftJoin('sucursales_taller as s', 's.id', '=', 'v.sucursal_id')
@@ -90,6 +123,7 @@ class PosTallerController
             ->limit(25)
             ->get();
 
+        // Cargar detalle de ticket consultado si se especifica `?ticket=`
         $ventaActiva = null;
         $ventaActivaDetalles = collect();
         $ticketId = (int) $request->query('ticket', 0);
@@ -108,17 +142,51 @@ class PosTallerController
             }
         }
 
+        // Clasificar órdenes del taller pendientes de recepción o listas para entrega filtradas por sucursal del almacén
+        $almActualObj = $almacenes->firstWhere('id', $almacenSeleccionadoId) ?? $almacenes->first();
+        $sucursalFiltroPos = $almActualObj && !empty($almActualObj->sucursal_id) ? (int) $almActualObj->sucursal_id : $sucursalFijaId;
+
         $ordenesDisponibles = $this->obtenerOrdenesTaller($empresaId);
-        $ordenesPendientesRecepcion = array_values(array_filter($ordenesDisponibles, function ($o) {
+        $ordenesPorSucursal = array_values(array_filter($ordenesDisponibles, function ($o) use ($sucursalFiltroPos, $almacenSeleccionadoId) {
+            $ordSuc = isset($o['sucursal_id']) && $o['sucursal_id'] !== null && $o['sucursal_id'] !== '' ? (int) $o['sucursal_id'] : null;
+            $ordAlm = isset($o['almacen_id']) && $o['almacen_id'] !== null && $o['almacen_id'] !== '' ? (int) $o['almacen_id'] : null;
+
+            if ($sucursalFiltroPos === null) {
+                return true;
+            }
+            if ($ordSuc !== null) {
+                return $ordSuc === (int) $sucursalFiltroPos;
+            }
+            if ($ordAlm !== null && $almacenSeleccionadoId > 0) {
+                return $ordAlm === (int) $almacenSeleccionadoId;
+            }
+            return (int) $sucursalFiltroPos === 5;
+        }));
+
+        $ordenesPendientesRecepcion = array_values(array_filter($ordenesPorSucursal, function ($o) {
             $est = mb_strtolower(trim((string) ($o['estado'] ?? '')));
+
             return str_contains($est, 'pendiente de recep');
         }));
-        $ordenesListasParaEntrega = array_values(array_filter($ordenesDisponibles, function ($o) {
+        $ordenesListasParaEntrega = array_values(array_filter($ordenesPorSucursal, function ($o) {
             $est = mb_strtolower(trim((string) ($o['estado'] ?? '')));
+
             return (str_contains($est, 'listo para entrega') || str_contains($est, 'lista para entrega') || str_contains($est, 'listo') || str_contains($est, 'lista')) && ! str_contains($est, 'entregad');
         }));
 
+        
+        $turnoActivo = \Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController::turnoAbiertoParaAlmacen(
+            $almacenSeleccionadoId ?? null,
+            (int) ($empresa->id ?? 1)
+        );
+        $resumenTurnoActivo = $turnoActivo
+            ? \Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController::calcularResumenTurno($turnoActivo)
+            : null;
+        $denominacionesMx = \Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController::denominacionesMx();
         return view('taller_computadoras::pos.panel', [
+            'turnoActivo' => $turnoActivo,
+            'resumenTurnoActivo' => $resumenTurnoActivo,
+            'denominacionesMx' => $denominacionesMx,
             'usuario' => $usuario,
             'empresa' => $empresa,
             'dominio' => $dominio,
@@ -136,6 +204,15 @@ class PosTallerController
         ]);
     }
 
+    // ------------------------------------------------------------------------
+    // Procesamiento y cobro de ventas en el punto de venta
+    // ------------------------------------------------------------------------
+
+    /**
+     * Valida el carrito, datos fiscales, almacén y formas de pago, y
+     * registra de forma atómica la venta, sus partidas, las salidas de
+     * inventario y el cierre de la orden vinculada si aplica.
+     */
     public function store(Request $request, SalidasYConsumosTallerService $salidasService): RedirectResponse
     {
         /** @var UsuarioTaller $usuario */
@@ -167,6 +244,7 @@ class PosTallerController
             'fiscal_correo' => ['nullable', 'string', 'max:150'],
         ]);
 
+        // 1. Validar partidas del carrito
         $items = json_decode((string) $datos['items_json'], true);
         if (! is_array($items) || count($items) === 0) {
             throw ValidationException::withMessages([
@@ -174,6 +252,7 @@ class PosTallerController
             ]);
         }
 
+        // 2. Validar requisitos fiscales si se solicita factura
         $requiereFactura = $request->boolean('requiere_factura');
         $datosFiscales = null;
         if ($requiereFactura) {
@@ -200,6 +279,7 @@ class PosTallerController
             ];
         }
 
+        // 3. Validar almacén y permisos por sucursal
         /** @var AlmacenTaller $almacen */
         $almacen = AlmacenTaller::query()
             ->with('sucursal')
@@ -216,6 +296,7 @@ class PosTallerController
             }
         }
 
+        // 4. Normalizar productos y servicios manuales y calcular importes
         $itemsNormalizados = [];
         $subtotal = 0.0;
 
@@ -289,6 +370,7 @@ class PosTallerController
         $descuento = min($subtotal, round((float) ($datos['descuento'] ?? 0), 2));
         $total = round(max(0.0, $subtotal - $descuento), 2);
 
+        // 5. Validar y normalizar formas de pago (simple o mixto de 2 partes)
         $catalogoMetodos = [
             'efectivo' => ['etiqueta' => 'Efectivo', 'sat' => '01'],
             'tarjeta_debito' => ['etiqueta' => 'Tarjeta de Débito', 'sat' => '28'],
@@ -394,6 +476,7 @@ class PosTallerController
             ];
         }
 
+        // Calcular cambio sobre el componente de efectivo (si aplica)
         $sumaPagos = round(array_sum(array_column($pagosNormalizados, 'monto')), 2);
         $sumaEfectivo = round(array_sum(array_map(
             fn ($p) => $p['metodo'] === 'efectivo' ? (float) $p['monto'] : 0.0,
@@ -409,6 +492,7 @@ class PosTallerController
             if (! empty($p['referencia'])) {
                 $txt .= " [Ref: {$p['referencia']}]";
             }
+
             return $txt;
         }, $pagosNormalizados);
 
@@ -426,6 +510,7 @@ class PosTallerController
         $notasBase = trim((string) ($datos['notas'] ?? ''));
         $notas = trim(implode(' | ', array_filter([$desgloseTexto, $notasBase]))) ?: null;
 
+        // 6. Persistir venta, salidas de inventario, detalle y cierre de orden en transacción
         $ventaId = $db->transaction(function () use (
             $db,
             $salidasService,
@@ -471,6 +556,13 @@ class PosTallerController
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+            if (class_exists(\Giros\ReparacionComputadoras\Controllers\FacturacionTallerController::class)) { \Giros\ReparacionComputadoras\Controllers\FacturacionTallerController::asegurarTokenVenta((int) $id); }
+            if ($requiereFactura && is_array($datosFiscales) && class_exists(\Giros\ReparacionComputadoras\Controllers\FacturacionTallerController::class)) {
+                $ventaInsertada = $db->table('ventas_pos_taller')->where('id', $id)->first();
+                if ($ventaInsertada) {
+                    \Giros\ReparacionComputadoras\Controllers\FacturacionTallerController::emitirDesdePosVenta($ventaInsertada, $datosFiscales);
+                }
+            }
 
             foreach ($itemsNormalizados as $item) {
                 if ($item['tipo_item'] === 'producto' && $item['producto'] instanceof ProductoTaller) {
@@ -519,70 +611,14 @@ class PosTallerController
             ->with('success', "Venta {$folio} registrada por $" . number_format($total, 2) . ($cambio > 0 ? ' · Cambio: $' . number_format($cambio, 2) : '') . ($requiereFactura ? ' · Factura solicitada' : ''));
     }
 
-    private function obtenerEmpresaActual(int $empresaId): object
-    {
-        try {
-            $emp = DB::connection()->table('empresas')->where('id', $empresaId)->first();
-            if ($emp) {
-                return $emp;
-            }
-        } catch (\Throwable) {
-        }
+    // ------------------------------------------------------------------------
+    // Recepción física y cierre de órdenes vinculadas a POS
+    // ------------------------------------------------------------------------
 
-        return (object) [
-            'id' => $empresaId,
-            'nombre' => 'Taller de Cómputo',
-            'dominio' => 'canodevops.local',
-        ];
-    }
-
-    private function obtenerDominioActual(object $empresa): string
-    {
-        foreach (['dominio', 'domain', 'subdominio'] as $prop) {
-            if (! empty($empresa->{$prop}) && is_string($empresa->{$prop})) {
-                $val = trim($empresa->{$prop});
-                return str_contains($val, '.') ? $val : ($val . '.local');
-            }
-        }
-
-        return 'canodevops.local';
-    }
-
-    private function obtenerConfigInternas(int $empresaId): array
-    {
-        $jsonPath = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_publica.json");
-        $cfg = [];
-        if (is_file($jsonPath)) {
-            $decoded = json_decode((string) file_get_contents($jsonPath), true);
-            if (is_array($decoded)) {
-                $cfg = $decoded;
-            }
-        }
-
-        return array_merge([
-            'fuente_familia' => 'Inter, system-ui, -apple-system, sans-serif',
-            'color_primario' => '#161c6f',
-            'color_acento' => '#1fbbdb',
-            'color_fondo' => '#09090b',
-            'color_tarjeta' => '#111115',
-            'icono_predeterminado' => '💻',
-        ], $cfg);
-    }
-
-    private function obtenerOrdenesTaller(int $empresaId): array
-    {
-        $jsonPath = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_ordenes.json");
-        if (! is_file($jsonPath)) {
-            return [];
-        }
-        $decoded = json_decode((string) file_get_contents($jsonPath), true);
-        if (! is_array($decoded)) {
-            return [];
-        }
-        $lista = array_is_list($decoded) ? $decoded : ($decoded['ordenes'] ?? []);
-        return is_array($lista) ? array_values($lista) : [];
-    }
-
+    /**
+     * Marca una orden pendiente de recepción como recibida en mostrador y la
+     * turna a taller en estado `Recepción`.
+     */
     public function recibirOrden(Request $request, string $folio): RedirectResponse
     {
         /** @var UsuarioTaller $usuario */
@@ -594,70 +630,92 @@ class PosTallerController
             'almacen_id' => ['nullable', 'integer'],
         ]);
 
-        $rutaOrdenes = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_ordenes.json");
-        if (! is_file($rutaOrdenes)) {
-            return back()->withErrors(['orden' => 'No se encontró el archivo de órdenes del taller.']);
-        }
-
-        $ordenes = json_decode((string) file_get_contents($rutaOrdenes), true);
-        if (! is_array($ordenes)) {
-            $ordenes = [];
-        }
-
-        $encontrada = false;
+        $folioLimpio = strtoupper(trim($folio));
         $ahora = now()->format('Y-m-d H:i');
         $notas = trim((string) ($datos['notas_recepcion'] ?? ''));
+        $autor = (string) ($usuario->name ?? 'Mostrador');
 
-        foreach ($ordenes as &$ord) {
-            if (strcasecmp((string) ($ord['folio'] ?? ''), trim($folio)) !== 0) {
-                continue;
-            }
+        $baseConfig = config('database.connections.' . config('database.default'));
+        $baseConfig['database'] = 'erp_reparacion_computadoras';
+        config(['database.connections.taller_recibir_bd_tmp' => $baseConfig]);
 
-            $estadoActualNorm = mb_strtolower(trim((string) ($ord['estado'] ?? '')));
-            if (! str_contains($estadoActualNorm, 'pendiente de recep')) {
-                return back()->withErrors(['orden' => "La orden {$folio} ya no está pendiente de recepción (estado actual: " . ($ord['estado'] ?? '') . ').']);
-            }
+        $db = \Illuminate\Support\Facades\DB::connection('taller_recibir_bd_tmp');
+        $sc = \Illuminate\Support\Facades\Schema::connection('taller_recibir_bd_tmp');
 
-            $ord['estado'] = 'Recepción';
-            if (empty($ord['diagnostico']) || str_contains(mb_strtolower((string) $ord['diagnostico']), 'pendiente de recepción')) {
-                $ord['diagnostico'] = 'Pendiente de revisión técnica en taller.';
-            }
-            $ord['recibido_en_mostrador_at'] = $ahora;
-            $ord['recibido_por'] = $usuario->name ?? 'Mostrador';
-            $ord['updated_at'] = $ahora;
-
-            if (! isset($ord['historial']) || ! is_array($ord['historial'])) {
-                $ord['historial'] = [];
-            }
-
-            $detalleHist = 'Equipo recibido físicamente en mostrador por ' . ($usuario->name ?? 'Mostrador') . ' y turnado a taller.';
-            if ($notas !== '') {
-                $detalleHist .= ' Notas de recepción: ' . $notas;
-            }
-
-            $ord['historial'][] = [
-                'fecha' => $ahora,
-                'estado' => 'Recepción',
-                'autor' => $usuario->name ?? 'Mostrador',
-                'detalle' => $detalleHist,
-            ];
-
-            $encontrada = true;
-            break;
+        if (! $sc->hasTable('ordenes_reparacion')) {
+            return back()->withErrors(['orden' => 'No se encontró la tabla de órdenes en base de datos.']);
         }
-        unset($ord);
 
-        if (! $encontrada) {
+        $query = $db->table('ordenes_reparacion')
+            ->whereRaw('UPPER(TRIM(folio)) = ?', [$folioLimpio]);
+        if ($sc->hasColumn('ordenes_reparacion', 'empresa_id') && $empresaId > 0) {
+            $query->where('empresa_id', $empresaId);
+        }
+
+        $orden = $query->first();
+        if (! $orden) {
             return back()->withErrors(['orden' => "No se encontró la orden con folio {$folio}."]);
         }
 
-        file_put_contents($rutaOrdenes, json_encode($ordenes, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        $estadoActualNorm = mb_strtolower(trim((string) ($orden->estado ?? '')));
+        if (! str_contains($estadoActualNorm, 'pendiente de recep')) {
+            return back()->withErrors(['orden' => "La orden {$folio} ya no está pendiente de recepción (estado actual: " . ($orden->estado ?? '') . ').']);
+        }
+
+        $historial = [];
+        if (! empty($orden->historial)) {
+            $dec = json_decode((string) $orden->historial, true);
+            if (is_array($dec)) {
+                $historial = $dec;
+            }
+        }
+
+        $detalleHist = "Equipo recibido físicamente en mostrador por {$autor} y turnado a taller.";
+        if ($notas !== '') {
+            $detalleHist .= " Notas de recepción: {$notas}";
+        }
+
+        $historial[] = [
+            'fecha' => $ahora,
+            'estado' => 'Recepción',
+            'autor' => $autor,
+            'detalle' => $detalleHist,
+        ];
+
+        $updateData = [
+            'estado' => 'Recepción',
+            'updated_at' => now(),
+        ];
+
+        if ($sc->hasColumn('ordenes_reparacion', 'diagnostico')) {
+            $diagActual = trim((string) ($orden->diagnostico ?? ''));
+            if ($diagActual === '' || str_contains(mb_strtolower($diagActual), 'pendiente de recepción')) {
+                $updateData['diagnostico'] = 'Pendiente de revisión técnica en taller.';
+            }
+        }
+        if ($sc->hasColumn('ordenes_reparacion', 'actualizado_en')) {
+            $updateData['actualizado_en'] = $ahora;
+        }
+        if ($sc->hasColumn('ordenes_reparacion', 'historial')) {
+            $updateData['historial'] = json_encode($historial, JSON_UNESCAPED_UNICODE);
+        }
+        if (! empty($datos['almacen_id']) && $sc->hasColumn('ordenes_reparacion', 'almacen_id')) {
+            $updateData['almacen_id'] = (int) $datos['almacen_id'];
+        }
+
+        $db->table('ordenes_reparacion')
+            ->where('id', $orden->id)
+            ->update($updateData);
 
         return redirect()
             ->route('taller.computadoras.pos', ['almacen_id' => $datos['almacen_id'] ?? null])
             ->with('success', "Equipo de la orden {$folio} recibido en mostrador y turnado a taller (estado: Recepción).");
     }
 
+    /**
+     * Cierra y marca como `Entregado` una orden de reparación cuando es
+     * cobrada en POS, registrando folio de venta, monto y usuario.
+     */
     private function cerrarOrdenAlCobrarEnPos(
         int $empresaId,
         string $ordenFolio,
@@ -723,5 +781,234 @@ class PosTallerController
             $payload = $esListaRaiz ? array_values($lista) : array_merge($decoded, ['ordenes' => array_values($lista)]);
             file_put_contents($rutaOrdenes, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Helpers de resolución de empresa, dominio, configuración y órdenes
+    // ------------------------------------------------------------------------
+
+    /**
+     * Obtiene el registro de la empresa actual o un objeto de respaldo si no
+     * existe en base de datos.
+     */
+    private function obtenerEmpresaActual(int $empresaId): object
+    {
+        try {
+            $emp = DB::connection()->table('empresas')->where('id', $empresaId)->first();
+            if ($emp) {
+                return $emp;
+            }
+        } catch (\Throwable) {
+        }
+
+        return (object) [
+            'id' => $empresaId,
+            'nombre' => 'Taller de Cómputo',
+            'dominio' => 'canodevops.local',
+        ];
+    }
+
+    /**
+     * Resuelve el dominio asociado a la empresa o el dominio predeterminado.
+     */
+    private function obtenerDominioActual(object $empresa): string
+    {
+        foreach (['dominio', 'domain', 'subdominio'] as $prop) {
+            if (! empty($empresa->{$prop}) && is_string($empresa->{$prop})) {
+                $val = trim($empresa->{$prop});
+
+                return str_contains($val, '.') ? $val : ($val . '.local');
+            }
+        }
+
+        return 'canodevops.local';
+    }
+
+    /**
+     * Carga la configuración visual interna de la empresa desde JSON,
+     * combinada con los valores predeterminados.
+     */
+    private function obtenerConfigInternas(int $empresaId): array
+    {
+        $jsonPath = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_publica.json");
+        $cfg = [];
+        if (is_file($jsonPath)) {
+            $decoded = json_decode((string) file_get_contents($jsonPath), true);
+            if (is_array($decoded)) {
+                $cfg = $decoded;
+            }
+        }
+
+        return array_merge([
+            'fuente_familia' => 'Inter, system-ui, -apple-system, sans-serif',
+            'color_primario' => '#161c6f',
+            'color_acento' => '#1fbbdb',
+            'color_fondo' => '#09090b',
+            'color_tarjeta' => '#111115',
+            'icono_predeterminado' => '💻',
+        ], $cfg);
+    }
+
+    /**
+     * Lee el arreglo de órdenes del taller para la empresa desde JSON.
+     */
+    private function obtenerOrdenesTaller(int $empresaId): array
+    {
+        $baseConfig = config('database.connections.' . config('database.default'));
+        $baseConfig['database'] = 'erp_reparacion_computadoras';
+        config(['database.connections.taller_pos_ord_tmp' => $baseConfig]);
+
+        try {
+            $sc = \Illuminate\Support\Facades\Schema::connection('taller_pos_ord_tmp');
+            if ($sc->hasTable('ordenes_reparacion')) {
+                $db = \Illuminate\Support\Facades\DB::connection('taller_pos_ord_tmp');
+                $q = $db->table('ordenes_reparacion');
+                if ($sc->hasColumn('ordenes_reparacion', 'empresa_id') && $empresaId > 0) {
+                    $q->where('empresa_id', $empresaId);
+                }
+                $rows = $q->orderByDesc('id')->get();
+                $out = [];
+                foreach ($rows as $r) {
+                    $out[] = [
+                        'id' => $r->id ?? null,
+                        'folio' => (string) ($r->folio ?? ''),
+                        'cliente_id' => $r->cliente_id ?? null,
+                        'cliente_nombre' => (string) ($r->cliente_nombre ?? 'Cliente Mostrador'),
+                        'cliente_correo' => (string) ($r->cliente_correo ?? ''),
+                        'equipo' => (string) ($r->equipo ?? trim(($r->tipo_equipo ?? '') . ' ' . ($r->falla_reportada ?? ''))),
+                        'tipo_equipo' => (string) ($r->tipo_equipo ?? ''),
+                        'serie' => (string) ($r->serie ?? ''),
+                        'servicio' => (string) ($r->servicio ?? ''),
+                        'falla' => (string) ($r->falla ?? ($r->falla_reportada ?? '')),
+                        'diagnostico' => (string) ($r->diagnostico ?? ($r->diagnostico_tecnico ?? '')),
+                        'costo_estimado' => (float) ($r->costo_estimado ?? 0),
+                        'costo_final' => (float) ($r->costo_final ?? ($r->costo_estimado ?? 0)),
+                        'estado' => (string) ($r->estado ?? ''),
+                        'sucursal_id' => isset($r->sucursal_id) && $r->sucursal_id !== null ? (int) $r->sucursal_id : null,
+                        'almacen_id' => isset($r->almacen_id) && $r->almacen_id !== null ? (int) $r->almacen_id : null,
+                        'actualizado_en' => (string) ($r->actualizado_en ?? ($r->updated_at ?? ($r->created_at ?? ''))),
+                    ];
+                }
+                return $out;
+            }
+        } catch (\Throwable $e) {
+            // Continuar a fallback
+        }
+
+        $jsonPath = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_ordenes.json");
+        if (! is_file($jsonPath)) {
+            return [];
+        }
+        $decoded = json_decode((string) file_get_contents($jsonPath), true);
+        if (! is_array($decoded)) {
+            return [];
+        }
+        $lista = array_is_list($decoded) ? $decoded : ($decoded['ordenes'] ?? []);
+
+        return is_array($lista) ? array_values($lista) : [];
+    }
+    public function ticketTermico(\Illuminate\Http\Request $request, int $ventaId)
+    {
+        $baseConfig = config('database.connections.' . config('database.default'));
+        $baseConfig['database'] = 'erp_reparacion_computadoras';
+        config(['database.connections.taller_rep_runtime' => $baseConfig]);
+        $db = \Illuminate\Support\Facades\DB::connection('taller_rep_runtime');
+        $schema = \Illuminate\Support\Facades\Schema::connection('taller_rep_runtime');
+
+        $venta = $db->table('ventas_pos_taller')->where('id', $ventaId)->first();
+        abort_if(! $venta, 404, 'Ticket no encontrado.');
+
+        $detalles = $db->table('detalle_ventas_pos_taller')
+            ->where('venta_pos_id', $venta->id)
+            ->orderBy('id')
+            ->get();
+
+        $empresaNombre = 'Taller CanoDevsOps';
+        $empresaRfc = null;
+
+        if ($schema->hasTable('configuraciones_taller')) {
+            $cfg = $db->table('configuraciones_taller')
+                ->where('empresa_id', $venta->empresa_id ?? 1)
+                ->first();
+            if ($cfg) {
+                $empresaNombre = $cfg->nombre_comercial ?? $cfg->razon_social ?? $cfg->nombre ?? $empresaNombre;
+                $empresaRfc = $cfg->rfc ?? null;
+            }
+        }
+
+        // Intentar obtener nombre/RFC desde base principal si existe tabla empresas
+        try {
+            $mainDb = \Illuminate\Support\Facades\DB::connection();
+            $mainSchema = \Illuminate\Support\Facades\Schema::connection();
+            if ($mainSchema->hasTable('empresas')) {
+                $empRow = $mainDb->table('empresas')->where('id', $venta->empresa_id ?? 1)->first();
+                if ($empRow) {
+                    $empresaNombre = $empRow->nombre_comercial ?? $empRow->razon_social ?? $empRow->nombre ?? $empresaNombre;
+                    $empresaRfc = $empRow->rfc ?? $empresaRfc;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Ignorar si no existe en conexión principal
+        }
+
+        $almacen = $venta->almacen_id
+            ? $db->table('almacenes_taller')->where('id', $venta->almacen_id)->first()
+            : null;
+
+        $sucursalNombre = null;
+        $sucursalDireccion = null;
+
+        if (!empty($venta->sucursal_id) && $schema->hasTable('sucursales_taller')) {
+            $suc = $db->table('sucursales_taller')->where('id', $venta->sucursal_id)->first();
+            if ($suc) {
+                $sucursalNombre = $suc->nombre ?? null;
+                $sucursalDireccion = $suc->direccion ?? $suc->domicilio ?? null;
+            }
+        }
+
+        if (! $sucursalNombre && $almacen) {
+            $rawAlm = (string) ($almacen->nombre ?? '');
+            if (str_contains($rawAlm, ' - ')) {
+                $partes = explode(' - ', $rawAlm);
+                $sucursalNombre = trim(end($partes));
+            } else {
+                $sucursalNombre = $rawAlm !== '' ? $rawAlm : null;
+            }
+            $sucursalDireccion = $sucursalDireccion ?? ($almacen->direccion ?? null);
+        }
+
+        // Resolver turno de la venta
+        $turnoLabel = null;
+        if (!empty($venta->turno_nombre)) {
+            $turnoLabel = $venta->turno_nombre;
+        } elseif (!empty($venta->turno)) {
+            $turnoLabel = $venta->turno;
+        } elseif (!empty($venta->turno_id) && $schema->hasTable('turnos_pos_taller')) {
+            $tRow = $db->table('turnos_pos_taller')->where('id', $venta->turno_id)->first();
+            if ($tRow) {
+                $turnoLabel = $tRow->nombre ?? $tRow->turno ?? null;
+            }
+        }
+
+        if (! $turnoLabel && !empty($venta->vendido_at)) {
+            $hora = (int) date('G', strtotime((string) $venta->vendido_at));
+            if ($hora >= 6 && $hora < 14) {
+                $turnoLabel = 'Matutino';
+            } elseif ($hora >= 14 && $hora < 22) {
+                $turnoLabel = 'Vespertino';
+            } else {
+                $turnoLabel = 'Nocturno';
+            }
+        }
+
+        return view('taller_computadoras::pos.ticket_termico', [
+            'venta' => $venta,
+            'detalles' => $detalles,
+            'empresaNombre' => $empresaNombre,
+            'empresaRfc' => $empresaRfc,
+            'sucursalNombre' => $sucursalNombre,
+            'sucursalDireccion' => $sucursalDireccion,
+            'turnoLabel' => $turnoLabel,
+        ]);
     }
 }

@@ -1,5 +1,18 @@
 <?php
 
+/**
+ * ============================================================================
+ * Modelo de Sucursal del Taller de Computadoras
+ * (SucursalTaller) — ERP Multitenant
+ * ============================================================================
+ * Representa una sucursal o matriz del giro de reparación de computadoras
+ * dentro de una empresa:
+ * - Conexión dinámica mediante el trait `UsaConexionTallerReparacion`,
+ *   asignación masiva (`$fillable`) y casts enteros y booleanos.
+ * - Relación Eloquent hacia los almacenes asociados a la sucursal
+ *   (`almacenes`).
+ */
+
 namespace Giros\ReparacionComputadoras\Models;
 
 use Illuminate\Database\Eloquent\Model;
@@ -8,6 +21,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class SucursalTaller extends Model
 {
     use UsaConexionTallerReparacion;
+
+    // ------------------------------------------------------------------------
+    // Configuración de tabla, asignación masiva y casts
+    // ------------------------------------------------------------------------
 
     protected $table = 'sucursales_taller';
 
@@ -28,6 +45,13 @@ class SucursalTaller extends Model
         ];
     }
 
+    // ------------------------------------------------------------------------
+    // Relaciones Eloquent
+    // ------------------------------------------------------------------------
+
+    /**
+     * Obtiene los almacenes vinculados a esta sucursal.
+     */
     public function almacenes(): HasMany
     {
         return $this->hasMany(AlmacenTaller::class, 'sucursal_id');

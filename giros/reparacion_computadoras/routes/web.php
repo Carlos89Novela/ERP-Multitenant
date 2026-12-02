@@ -1,8 +1,30 @@
 <?php
 
+/**
+ * ============================================================================
+ * Rutas y Bootstrap del Módulo de Reparación de Computadoras
+ * — ERP Multitenant
+ * ============================================================================
+ * Registra el namespace de vistas, carga controladores, modelos, middleware
+ * y servicios del giro, e incluye los grupos de rutas HTTP bajo el prefijo
+ * `giros/reparacion-computadoras`:
+ * - Registro de vistas (`taller_computadoras`) y carga de dependencias.
+ * - Imports de controladores, middleware y fachadas/clases de soporte.
+ * - Autenticación de usuarios del taller, panel operativo, órdenes, POS,
+ *   correos por sucursal, inventario y cambio de contraseña temporal.
+ * - Vista pública del taller (`publica`) y portal/acceso de clientes.
+ * - Autogestión de apariencia, carrusel, servicios, promociones, descuentos y
+ *   combos POS, además de la inclusión de `inventario.php`.
+ */
+
 if (is_dir(__DIR__ . '/../views')) {
     View::replaceNamespace('taller_computadoras', [__DIR__ . '/../views']);
 }
+
+// ------------------------------------------------------------------------
+// Carga de controladores, middleware, modelos y servicios del módulo
+// ------------------------------------------------------------------------
+
 require_once __DIR__ . '/../controllers/AutogestionTallerController.php';
 require_once __DIR__ . '/../controllers/ClienteTallerController.php';
 require_once __DIR__ . '/../controllers/PublicaTallerController.php';
@@ -12,8 +34,11 @@ require_once __DIR__ . '/../controllers/LoginTallerController.php';
 require_once __DIR__ . '/../controllers/DashboardTallerController.php';
 require_once __DIR__ . '/../controllers/OrdenesTallerController.php';
 require_once __DIR__ . '/../controllers/PosTallerController.php';
+require_once __DIR__ . '/../controllers/FacturacionTallerController.php';
 require_once __DIR__ . '/../controllers/CambioPasswordTemporalTallerController.php';
 require_once __DIR__ . '/../controllers/CorreosSucursalTallerController.php';
+
+// Cargar trait base de conexión y modelos/servicios del giro
 $traitReparacion = __DIR__ . '/../models/UsaConexionTallerReparacion.php';
 if (file_exists($traitReparacion)) {
     require_once $traitReparacion;
@@ -24,49 +49,76 @@ foreach (glob(__DIR__ . '/../models/*.php') ?: [] as $modeloArchivo) {
 foreach (glob(__DIR__ . '/../services/*.php') ?: [] as $servicioArchivo) {
     require_once $servicioArchivo;
 }
+
 require_once __DIR__ . '/../controllers/AlmacenesTallerController.php';
 require_once __DIR__ . '/../controllers/InventarioTallerController.php';
 
-use Giros\ReparacionComputadoras\Controllers\AutogestionTallerController;
-use Giros\ReparacionComputadoras\Controllers\ClienteTallerController;
-use Giros\ReparacionComputadoras\Controllers\DashboardTallerController;
 use Giros\ReparacionComputadoras\Controllers\AlmacenesTallerController;
-use Giros\ReparacionComputadoras\Controllers\InventarioTallerController;
-use Giros\ReparacionComputadoras\Controllers\CorreosSucursalTallerController;
+use Giros\ReparacionComputadoras\Controllers\AutogestionTallerController;
 use Giros\ReparacionComputadoras\Controllers\CambioPasswordTemporalTallerController;
+use Giros\ReparacionComputadoras\Controllers\ClienteTallerController;
+use Giros\ReparacionComputadoras\Controllers\CorreosSucursalTallerController;
+use Giros\ReparacionComputadoras\Controllers\DashboardTallerController;
+use Giros\ReparacionComputadoras\Controllers\InventarioTallerController;
+use Giros\ReparacionComputadoras\Controllers\LoginTallerController;
 use Giros\ReparacionComputadoras\Controllers\OrdenesTallerController;
 use Giros\ReparacionComputadoras\Controllers\PosTallerController;
-use Giros\ReparacionComputadoras\Controllers\LoginTallerController;
+use Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController;
+use Giros\ReparacionComputadoras\Controllers\FacturacionTallerController;
 use Giros\ReparacionComputadoras\Controllers\PublicaTallerController;
 use Giros\ReparacionComputadoras\Middleware\AutenticadoTaller;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\View;
 
+// ------------------------------------------------------------------------
+// Rutas de acceso, operación interna, POS, inventario y contraseña temporal
+// ------------------------------------------------------------------------
+
 Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(function () {
+    // Login del taller
     Route::get('/login', [LoginTallerController::class, 'showLogin'])
         ->name('taller.computadoras.login');
     Route::post('/login', [LoginTallerController::class, 'login'])
         ->name('taller.computadoras.login.submit');
 
+    // Rutas autenticadas del taller
     Route::middleware(AutenticadoTaller::class)->group(function () {
+        // Dashboard y órdenes de reparación
         Route::get('/', [DashboardTallerController::class, 'index'])
             ->name('taller.computadoras.dashboard');
         Route::get('/ordenes', [OrdenesTallerController::class, 'index'])
             ->name('taller.computadoras.ordenes');
+        Route::get('/ordenes/{folio}', [OrdenesTallerController::class, 'ver'])
+            ->name('taller.computadoras.ordenes.ver');
+        Route::post('/ordenes/{folio}/actualizar', [OrdenesTallerController::class, 'actualizar'])
+            ->name('taller.computadoras.ordenes.actualizar');
+
+        // Punto de venta (POS)
         Route::get('/pos', [PosTallerController::class, 'index'])
             ->name('taller.computadoras.pos');
         Route::post('/pos', [PosTallerController::class, 'store'])
             ->name('taller.computadoras.pos.store');
         Route::post('/pos/ordenes/{folio}/recibir', [PosTallerController::class, 'recibirOrden'])
             ->name('taller.computadoras.pos.ordenes.recibir');
-        Route::get('/ordenes/{folio}', [OrdenesTallerController::class, 'ver'])
-            ->name('taller.computadoras.ordenes.ver');
-        Route::post('/ordenes/{folio}/actualizar', [OrdenesTallerController::class, 'actualizar'])
-            ->name('taller.computadoras.ordenes.actualizar');
+        Route::get('/pos/ticket/{ventaId}/termico', [PosTallerController::class, 'ticketTermico'])
+            ->name('taller.computadoras.pos.ticket.termico');
+        Route::post('/pos/turnos/abrir', [TurnosCajaTallerController::class, 'abrirTurno'])
+            ->name('taller.computadoras.pos.turnos.abrir');
+        Route::post('/pos/cortes', [TurnosCajaTallerController::class, 'generarCorte'])
+            ->name('taller.computadoras.pos.cortes.store');
+        Route::get('/pos/cortes/{corteId}/ticket', [TurnosCajaTallerController::class, 'ticketCorte'])
+            ->name('taller.computadoras.pos.corte.ticket');
+        Route::post('/pos/ventas/{ventaId}/asignar-turno', [TurnosCajaTallerController::class, 'asignarTurnoVenta'])
+            ->name('taller.computadoras.pos.ventas.asignar.turno');
+
+
+        // Correos por sucursal
         Route::get('/correos-sucursales', [CorreosSucursalTallerController::class, 'index'])
             ->name('taller.computadoras.correos');
         Route::post('/correos-sucursales/{usuarioId}', [CorreosSucursalTallerController::class, 'actualizar'])
             ->name('taller.computadoras.correos.actualizar');
+
+        // Vistas por sección del módulo de inventario
         Route::get('/inventario', [InventarioTallerController::class, 'index'])
             ->name('taller.computadoras.inventario');
         Route::get('/inventario/sucursales', [InventarioTallerController::class, 'index'])
@@ -87,6 +139,8 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
         Route::get('/inventario/existencias', [InventarioTallerController::class, 'index'])
             ->defaults('seccion', 'existencias')
             ->name('taller.computadoras.inventario.existencias');
+
+        // Cierre de sesión y cambio de contraseña temporal
         Route::post('/logout', [LoginTallerController::class, 'logout'])
             ->name('taller.computadoras.logout');
         Route::get('/cambiar-password-temporal', [CambioPasswordTemporalTallerController::class, 'show'])
@@ -95,6 +149,10 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
             ->name('taller.computadoras.password.temporal.guardar');
     });
 });
+
+// ------------------------------------------------------------------------
+// Rutas públicas del taller y portal de clientes
+// ------------------------------------------------------------------------
 
 Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(function () {
     Route::get('/publica', [PublicaTallerController::class, 'show'])
@@ -127,6 +185,10 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
         ->name('taller.computadoras.cliente.ordenes.autorizar');
 });
 
+// ------------------------------------------------------------------------
+// Rutas de autogestión del taller, inventario extendido y reglas/combos POS
+// ------------------------------------------------------------------------
+
 Route::middleware(['web', AutenticadoTaller::class])->prefix('giros/reparacion-computadoras')->group(function () {
     Route::get('/autogestion', [AutogestionTallerController::class, 'edit'])
         ->name('taller.computadoras.autogestion');
@@ -154,4 +216,24 @@ Route::middleware(['web', AutenticadoTaller::class])->prefix('giros/reparacion-c
     Route::post('/autogestion/descuentos-pos', [AutogestionTallerController::class, 'guardarReglasDescuentoPos'])->name('taller.computadoras.autogestion.descuentos.pos.store');
     Route::match(['put', 'patch'], '/autogestion/combos-pos/{comboId}', [AutogestionTallerController::class, 'actualizarComboPos'])->name('taller.computadoras.autogestion.combos.pos.update');
     Route::delete('/autogestion/combos-pos/{comboId}', [AutogestionTallerController::class, 'eliminarComboPos'])->name('taller.computadoras.autogestion.combos.pos.destroy');
+});
+
+
+// Módulo de Facturación (POS + Página Principal/Portal + QR)
+Route::middleware(['web', AutenticadoTaller::class])->prefix('giros/reparacion-computadoras')->group(function () {
+    Route::post('/pos/facturar', [FacturacionTallerController::class, 'facturarDesdePos'])
+        ->name('taller.computadoras.pos.facturar');
+});
+
+Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(function () {
+    Route::get('/facturacion', [FacturacionTallerController::class, 'portalPublico'])
+        ->name('taller.computadoras.facturacion.portal');
+    Route::post('/facturacion', [FacturacionTallerController::class, 'procesarDesdePortal'])
+        ->name('taller.computadoras.facturacion.portal.store');
+    Route::get('/autofactura/{token}', [FacturacionTallerController::class, 'showPorQr'])
+        ->name('taller.computadoras.autofactura.qr');
+    Route::post('/autofactura/{token}', [FacturacionTallerController::class, 'procesarPorQr'])
+        ->name('taller.computadoras.autofactura.qr.store');
+    Route::get('/facturacion/comprobante/{uuid}', [FacturacionTallerController::class, 'verComprobante'])
+        ->name('taller.computadoras.facturacion.comprobante');
 });

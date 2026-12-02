@@ -1,5 +1,19 @@
 <?php
 
+/**
+ * ============================================================================
+ * Servicio de Catálogo de Inventario del Taller
+ * (CatalogoInventarioTallerService) — ERP Multitenant
+ * ============================================================================
+ * Administra la creación de categorías y productos/refacciones en la base de
+ * datos del giro de reparación de computadoras:
+ * - Alta validada y transaccional de categorías (`crearCategoria`).
+ * - Alta validada y transaccional de productos/refacciones con generación o
+ *   normalización de SKU único, validación de categoría y precisión decimal
+ *   (`crearProducto`).
+ * - Normalización de valores numéricos a 4 decimales (`normalizarDecimal`).
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Giros\ReparacionComputadoras\Models\CategoriaRefaccionTaller;
@@ -10,6 +24,10 @@ use Illuminate\Validation\ValidationException;
 
 class CatalogoInventarioTallerService
 {
+    // ------------------------------------------------------------------------
+    // Gestión de categorías de refacciones
+    // ------------------------------------------------------------------------
+
     /**
      * Crea una categoría de refacciones/productos en la BD del taller.
      *
@@ -19,6 +37,7 @@ class CatalogoInventarioTallerService
     {
         ContextoPropietarioTaller::conexion();
 
+        // Validar nombre obligatorio y normalizar descripción y estado booleano
         $nombre = is_string($datos['nombre'] ?? null) ? trim((string) $datos['nombre']) : '';
         if ($nombre === '' || mb_strlen($nombre) > 140) {
             throw ValidationException::withMessages([
@@ -44,6 +63,10 @@ class CatalogoInventarioTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Gestión de productos y refacciones
+    // ------------------------------------------------------------------------
+
     /**
      * Crea un producto o refacción con SKU único y precisión decimal de 4 dígitos.
      *
@@ -61,6 +84,7 @@ class CatalogoInventarioTallerService
     {
         ContextoPropietarioTaller::conexion();
 
+        // Validar nombre y resolver/normalizar SKU en mayúsculas
         $nombre = is_string($datos['nombre'] ?? null) ? trim((string) $datos['nombre']) : '';
         if ($nombre === '' || mb_strlen($nombre) > 180) {
             throw ValidationException::withMessages([
@@ -81,6 +105,7 @@ class CatalogoInventarioTallerService
             ]);
         }
 
+        // Normalizar unidad de medida, importes decimales, categoría y estado activo
         $unidad = is_string($datos['unidad_medida'] ?? null) && trim((string) $datos['unidad_medida']) !== ''
             ? mb_substr(trim((string) $datos['unidad_medida']), 0, 40)
             : 'pieza';
@@ -107,6 +132,7 @@ class CatalogoInventarioTallerService
             ? filter_var($datos['activo'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true
             : true;
 
+        // Verificar unicidad del SKU bajo bloqueo y existencia de categoría antes de crear
         return DB::connection('taller_rep_db')->transaction(function () use (
             $categoriaIdValido,
             $skuRaw,
@@ -141,6 +167,14 @@ class CatalogoInventarioTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Utilidades de normalización numérica
+    // ------------------------------------------------------------------------
+
+    /**
+     * Convierte y formatea un valor numérico a cadena decimal de 4 posiciones,
+     * o devuelve cadena vacía si no es un número finito válido.
+     */
     private function normalizarDecimal(mixed $valor): string
     {
         if (! is_int($valor) && ! is_float($valor) && ! is_string($valor)) {

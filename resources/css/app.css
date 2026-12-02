@@ -1,9 +1,35 @@
+/* ============================================================================
+   Hoja de Estilos Principal de la Aplicación (resources/css/app.css)
+   — ERP Multitenant
+   ============================================================================
+   Configura Tailwind CSS v4, las rutas de escaneo de plantillas y scripts
+   para la detección de clases, y los tokens de diseño del tema:
+   - Importación base de Tailwind CSS (`@import 'tailwindcss';`).
+   - Fuentes adicionales (`@source`) para vistas de paginación de Laravel,
+     vistas compiladas, plantillas Blade y archivos JavaScript.
+   - Definición de variables de tema (`@theme`), incluyendo `--font-sans`.
+   ============================================================================ */
+
+/* ----------------------------------------------------------------------------
+   Importación principal de Tailwind CSS
+   ---------------------------------------------------------------------------- */
+
 @import 'tailwindcss';
+
+/* ----------------------------------------------------------------------------
+   Rutas adicionales de escaneo para detección de clases utilitarias
+   ---------------------------------------------------------------------------- */
 
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 @source '../**/*.blade.php';
 @source '../**/*.js';
+@source '../../giros/reparacion_computadoras/**/*.blade.php';
+@source '../../giros/reparacion_computadoras/**/*.js';
+
+/* ----------------------------------------------------------------------------
+   Tokens de tema y tipografía base
+   ---------------------------------------------------------------------------- */
 
 @theme {
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',

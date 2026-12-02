@@ -1,5 +1,15 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador de Autogestión de Talleres — ERP Multitenant
+ * ============================================================================
+ * Gestiona la configuración visual (tipografía, colores, bordes, ícono y
+ * logotipo) y los elementos del escaparate/carrusel (`empresa_carrusel_slides`)
+ * para los talleres de reparación de computadoras y reparación de celulares,
+ * validando el estado de la empresa, su licencia y la correspondencia del giro.
+ */
+
 namespace App\Http\Controllers\Empresa;
 
 use App\Http\Controllers\Controller;
@@ -13,6 +23,14 @@ use Illuminate\View\View;
 
 class AutogestionTallerController extends Controller
 {
+    // ------------------------------------------------------------------------
+    // Resolución de empresa, licencia, giro y plantilla visual
+    // ------------------------------------------------------------------------
+
+    /**
+     * Resuelve y valida la empresa asociada al usuario autenticado frente al
+     * giro esperado, verificando que esté activa y sin suspensión por morosidad.
+     */
     public function resolverTaller(Request $request, string $giroEsperado): Empresa
     {
         $user = $request->user();
@@ -33,6 +51,10 @@ class AutogestionTallerController extends Controller
         return $empresa;
     }
 
+    /**
+     * Obtiene la plantilla activa de la empresa o, en su defecto, la plantilla
+     * general de plataforma o los valores predeterminados del sistema.
+     */
     public function resolverTemplate(Empresa $empresa): TemplateConfiguracion
     {
         return TemplateConfiguracion::query()
@@ -48,6 +70,23 @@ class AutogestionTallerController extends Controller
             ?? new TemplateConfiguracion(TemplateConfiguracion::defaultsPlataforma());
     }
 
+    /**
+     * Resuelve la ruta de redirección de autogestión según el giro indicado.
+     */
+    private function rutaAutogestionPorGiro(string $giroEsperado): string
+    {
+        return $giroEsperado === 'reparacion_computadoras'
+            ? route('giro.computadoras.autogestion')
+            : route('giro.celulares.autogestion');
+    }
+
+    // ------------------------------------------------------------------------
+    // Vistas de autogestión por giro (computadoras y celulares)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Renderiza la vista de autogestión para el giro de reparación de computadoras.
+     */
     public function vistaComputadoras(Request $request): View
     {
         $empresa = $this->resolverTaller($request, 'reparacion_computadoras');
@@ -67,6 +106,9 @@ class AutogestionTallerController extends Controller
         ]);
     }
 
+    /**
+     * Renderiza la vista de autogestión para el giro de reparación de celulares.
+     */
     public function vistaCelulares(Request $request): View
     {
         $empresa = $this->resolverTaller($request, 'reparacion_celulares');
@@ -86,6 +128,14 @@ class AutogestionTallerController extends Controller
         ]);
     }
 
+    // ------------------------------------------------------------------------
+    // Configuración de apariencia e identidad visual del taller
+    // ------------------------------------------------------------------------
+
+    /**
+     * Guarda o actualiza los estilos, fuente, paleta, bordes, ícono y logotipo
+     * de la empresa para el giro validado.
+     */
     public function guardarAparienciaTaller(Request $request, string $giroEsperado): RedirectResponse
     {
         $empresa = $this->resolverTaller($request, $giroEsperado);
@@ -105,6 +155,7 @@ class AutogestionTallerController extends Controller
             'logo_archivo' => ['nullable', 'image', 'max:3072'],
         ]);
 
+        // Recuperar registro de plantilla de la empresa o crear uno inicial
         $template = TemplateConfiguracion::query()
             ->where('empresa_id', $empresa->id)
             ->orderByDesc('id')
@@ -117,6 +168,7 @@ class AutogestionTallerController extends Controller
             $template->nombre = 'Tema Taller ' . $empresa->nombre;
         }
 
+        // Eliminar logotipo anterior antes de guardar el nuevo archivo de marca
         if ($request->hasFile('logo_archivo')) {
             if (! empty($template->logo_path) && Storage::disk('public')->exists($template->logo_path)) {
                 Storage::disk('public')->delete($template->logo_path);
@@ -140,13 +192,18 @@ class AutogestionTallerController extends Controller
         $template->activo = true;
         $template->save();
 
-        $rutaDestino = $giroEsperado === 'reparacion_computadoras'
-            ? route('giro.computadoras.autogestion')
-            : route('giro.celulares.autogestion');
-
-        return redirect($rutaDestino)->with('status', 'Identidad visual y apariencia del taller guardadas.');
+        return redirect($this->rutaAutogestionPorGiro($giroEsperado))
+            ->with('status', 'Identidad visual y apariencia del taller guardadas.');
     }
 
+    // ------------------------------------------------------------------------
+    // CRUD de elementos del escaparate / carrusel del taller
+    // ------------------------------------------------------------------------
+
+    /**
+     * Crea un nuevo elemento (`slide` o `destacado`) asociado a la empresa,
+     * guardando su imagen opcional en el directorio del taller dentro de `public`.
+     */
     public function storeElementoTaller(Request $request, string $giroEsperado): RedirectResponse
     {
         $empresa = $this->resolverTaller($request, $giroEsperado);
@@ -182,17 +239,19 @@ class AutogestionTallerController extends Controller
             'updated_at' => now(),
         ]);
 
-        $rutaDestino = $giroEsperado === 'reparacion_computadoras'
-            ? route('giro.computadoras.autogestion')
-            : route('giro.celulares.autogestion');
-
-        return redirect($rutaDestino)->with('status', 'Elemento con foto/ícono agregado al taller y escaparate público.');
+        return redirect($this->rutaAutogestionPorGiro($giroEsperado))
+            ->with('status', 'Elemento con foto/ícono agregado al taller y escaparate público.');
     }
 
+    /**
+     * Cambia el estado `activo` de un elemento verificando que pertenezca
+     * a la empresa validada.
+     */
     public function toggleElementoTaller(Request $request, string $giroEsperado, int $elementoId): RedirectResponse
     {
         $empresa = $this->resolverTaller($request, $giroEsperado);
 
+        // Verificar pertenencia al tenant para impedir modificar elementos de otra empresa
         $item = DB::table('empresa_carrusel_slides')
             ->where('id', $elementoId)
             ->where('empresa_id', $empresa->id)
@@ -209,13 +268,14 @@ class AutogestionTallerController extends Controller
                 'updated_at' => now(),
             ]);
 
-        $rutaDestino = $giroEsperado === 'reparacion_computadoras'
-            ? route('giro.computadoras.autogestion')
-            : route('giro.celulares.autogestion');
-
-        return redirect($rutaDestino)->with('status', 'Estado del elemento actualizado.');
+        return redirect($this->rutaAutogestionPorGiro($giroEsperado))
+            ->with('status', 'Estado del elemento actualizado.');
     }
 
+    /**
+     * Elimina un elemento del escaparate de la empresa y borra su imagen
+     * física del disco `public` si existe.
+     */
     public function destroyElementoTaller(Request $request, string $giroEsperado, int $elementoId): RedirectResponse
     {
         $empresa = $this->resolverTaller($request, $giroEsperado);
@@ -238,10 +298,7 @@ class AutogestionTallerController extends Controller
             ->where('empresa_id', $empresa->id)
             ->delete();
 
-        $rutaDestino = $giroEsperado === 'reparacion_computadoras'
-            ? route('giro.computadoras.autogestion')
-            : route('giro.celulares.autogestion');
-
-        return redirect($rutaDestino)->with('status', 'Elemento eliminado.');
+        return redirect($this->rutaAutogestionPorGiro($giroEsperado))
+            ->with('status', 'Elemento eliminado.');
     }
 }

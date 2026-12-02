@@ -1,5 +1,22 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador de Correos por Sucursal del Taller
+ * (CorreosSucursalTallerController) — ERP Multitenant
+ * ============================================================================
+ * Permite al propietario de la empresa gestionar las direcciones de correo de
+ * los usuarios operativos del taller de reparación de computadoras dentro del
+ * dominio corporativo asignado:
+ * - `index`: valida contexto de propietario, carga empresa, configuración
+ *   visual interna, dominio base, sucursales y usuarios no propietarios, y
+ *   renderiza la vista de correos de sucursales.
+ * - `actualizar`: valida el nuevo identificador o correo del usuario objetivo,
+ *   impide modificar al propietario global o alterar el dominio base, sanitiza
+ *   la parte local, verifica duplicados y actualiza el correo conservando el
+ *   rol.
+ */
+
 namespace Giros\ReparacionComputadoras\Controllers;
 
 use Giros\ReparacionComputadoras\Models\SucursalTaller;
@@ -15,6 +32,14 @@ use Illuminate\Validation\ValidationException;
 
 class CorreosSucursalTallerController
 {
+    // ------------------------------------------------------------------------
+    // Listado y vista de administración de correos por sucursal
+    // ------------------------------------------------------------------------
+
+    /**
+     * Muestra la vista de administración de correos por sucursal para el
+     * usuario propietario de la empresa.
+     */
     public function index(Request $request, GestionAlmacenesTallerService $servicio): ViewContract
     {
         /** @var UsuarioTaller|null $usuario */
@@ -26,6 +51,7 @@ class CorreosSucursalTallerController
         $empresaId = (int) ($usuario?->empresa_id ?? 1);
         $dominio = $servicio->resolverDominioBase($empresaId);
 
+        // Consultar información de la empresa y configuración visual interna
         $empresa = DB::connection('mysql')
             ->table('empresas')
             ->where('id', $empresaId)
@@ -34,6 +60,7 @@ class CorreosSucursalTallerController
         require_once __DIR__ . '/AutogestionTallerController.php';
         $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito($empresaId, 'internas');
 
+        // Cargar sucursales indexadas por ID y usuarios no propietarios de la empresa
         $sucursales = SucursalTaller::query()->orderByDesc('es_matriz')->orderBy('id')->get()->keyBy('id');
         $usuarios = UsuarioTaller::query()
             ->where('empresa_id', $empresaId)
@@ -52,6 +79,15 @@ class CorreosSucursalTallerController
         ]);
     }
 
+    // ------------------------------------------------------------------------
+    // Actualización y validación de correo de usuario del taller
+    // ------------------------------------------------------------------------
+
+    /**
+     * Valida y actualiza el correo electrónico de un usuario del taller
+     * manteniendo el dominio base de la empresa y verificando que no exista
+     * duplicidad.
+     */
     public function actualizar(Request $request, int $usuarioId, GestionAlmacenesTallerService $servicio): RedirectResponse
     {
         /** @var UsuarioTaller|null $usuario */
@@ -76,6 +112,7 @@ class CorreosSucursalTallerController
             ]);
         }
 
+        // Extraer parte local y validar que no se intente cambiar el dominio
         $entrada = strtolower(trim((string) $datos['correo_o_usuario']));
         if (str_contains($entrada, '@')) {
             [$parteLocal, $parteDominio] = explode('@', $entrada, 2);
@@ -87,6 +124,7 @@ class CorreosSucursalTallerController
             $entrada = trim($parteLocal);
         }
 
+        // Sanitizar caracteres permitidos en la parte local del correo
         $parteLocalLimpia = preg_replace('/[^a-z0-9._-]/', '', $entrada) ?? '';
         if ($parteLocalLimpia === '') {
             throw ValidationException::withMessages([
@@ -96,6 +134,7 @@ class CorreosSucursalTallerController
 
         $nuevoEmail = "{$parteLocalLimpia}@{$dominio}";
 
+        // Verificar que el correo resultante no esté ocupado por otro usuario
         $duplicado = UsuarioTaller::query()
             ->where('email', $nuevoEmail)
             ->where('id', '!=', $objetivo->id)

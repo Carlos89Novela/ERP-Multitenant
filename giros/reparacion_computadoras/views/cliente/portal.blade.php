@@ -220,7 +220,25 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs mb-1" style="color: var(--taller-muted);">Servicio requerido</label>
+                                    @php
+                    $listaSucursales = $sucursales ?? [];
+                    $sucDefault = $sucursalDefaultId ?? ($listaSucursales[0]['id'] ?? '');
+                @endphp
+                @if(count($listaSucursales) > 1)
+                    <div>
+                        <label class="block text-xs mb-1" style="color: var(--taller-muted);">Sucursal</label>
+                        <select name="sucursal_id" required class="w-full px-3.5 py-2 taller-input text-sm">
+                            @foreach($listaSucursales as $sucItem)
+                                <option value="{{ $sucItem['id'] }}" {{ (string) old('sucursal_id', $sucDefault) === (string) $sucItem['id'] ? 'selected' : '' }}>
+                                    {{ $sucItem['nombre'] }}{{ !empty($sucItem['codigo']) ? ' (' . $sucItem['codigo'] . ')' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                @elseif(!empty($sucDefault))
+                    <input type="hidden" name="sucursal_id" value="{{ $sucDefault }}">
+                @endif
+                <label class="block text-xs mb-1" style="color: var(--taller-muted);">Servicio requerido</label>
                     <select name="servicio_seleccionado" id="servicioSeleccionadoPortal" class="w-full px-3.5 py-2 taller-input text-sm">
                         <option value="">-- Selecciona un servicio del catálogo --</option>
                         @foreach($serviciosPorCatPortal as $nombreCatPortal => $itemsCatPortal)
@@ -536,6 +554,72 @@ $nombreSrvReal = preg_replace('/\s*\($[0-9,\.]+\)\s*$/', '', $candidatoSrv) ?: $
 
 </div>
 </main>
+
+<script>
+(function () {
+    function autocompletarEquipoRegistradoPortal() {
+        const selEq = document.getElementById('equipoRegistradoSelect');
+        if (!selEq) return;
+
+        const form = selEq.closest('form') || document;
+        const inpTipo = form.querySelector('select[name="tipo_equipo"], input[name="tipo_equipo"]');
+        const inpMarca = form.querySelector('input[name="marca"], select[name="marca"]');
+        const inpModelo = form.querySelector('input[name="modelo"], select[name="modelo"]');
+        const inpSerie = form.querySelector('input[name="numero_serie"], input[name="serie"]');
+
+        const partes = String(selEq.value || '').split('|');
+        if (!selEq.value || partes.length < 2) return;
+
+        const tipo = (partes[0] || '').trim();
+        const marca = (partes[1] || '').trim();
+        const modelo = (partes[2] || '').trim();
+        const serie = (partes[3] || '').trim();
+
+        if (inpTipo && tipo) {
+            // Intentar coincidencia exacta o case-insensitive en opciones del select
+            const opts = Array.from(inpTipo.options || []);
+            const match = opts.find(o => o.value === tipo) || opts.find(o => String(o.value || o.textContent || '').toLowerCase() === tipo.toLowerCase());
+            if (match) {
+                inpTipo.value = match.value;
+            } else {
+                inpTipo.value = tipo;
+            }
+            inpTipo.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        if (inpMarca && marca) {
+            inpMarca.value = marca;
+            inpMarca.dispatchEvent(new Event('input', { bubbles: true }));
+            inpMarca.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        if (inpModelo && modelo) {
+            inpModelo.value = modelo;
+            inpModelo.dispatchEvent(new Event('input', { bubbles: true }));
+            inpModelo.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+
+        if (inpSerie && serie) {
+            inpSerie.value = serie;
+            inpSerie.dispatchEvent(new Event('input', { bubbles: true }));
+            inpSerie.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    }
+
+    document.addEventListener('change', function (e) {
+        if (e.target && e.target.id === 'equipoRegistradoSelect') {
+            autocompletarEquipoRegistradoPortal();
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', function () {
+        const selEq = document.getElementById('equipoRegistradoSelect');
+        if (selEq && selEq.value) {
+            autocompletarEquipoRegistradoPortal();
+        }
+    });
+})();
+</script>
 </body>
 </html>
 

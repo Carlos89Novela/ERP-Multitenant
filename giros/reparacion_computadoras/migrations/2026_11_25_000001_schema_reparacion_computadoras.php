@@ -1,15 +1,42 @@
 <?php
 
+/**
+ * ============================================================================
+ * Migración de Tablas Base del Giro de Reparación de Computadoras
+ * ============================================================================
+ * Crea y revierte de forma idempotente las tablas operativas principales en la
+ * conexión `giro_reparacion_computadoras`:
+ * - `usuarios_empresa`: cuentas de usuarios del taller por empresa, roles,
+ *   políticas de contraseña temporal y estado activo.
+ * - `equipos_taller`: registro de equipos ingresados al taller y accesorios
+ *   recibidos.
+ * - `ordenes_reparacion`: órdenes de servicio vinculadas a equipos, folios
+ *   únicos por empresa, estados, diagnósticos y costos estimados.
+ * - `transferencias_taller`: movimientos de insumos/refacciones entre
+ *   sucursales con folio único por empresa.
+ * - `promociones_combos_taller`: promociones, combos y vigencias para el
+ *   taller.
+ */
+
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // ------------------------------------------------------------------------
+    // Creación idempotente de tablas en `giro_reparacion_computadoras` (up)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Ejecuta la migración creando las tablas base del giro de reparación de
+     * computadoras si aún no existen en la conexión correspondiente.
+     */
     public function up(): void
     {
         $schema = Schema::connection('giro_reparacion_computadoras');
 
+        // 1. Usuarios operativos del taller por empresa
         if (! $schema->hasTable('usuarios_empresa')) {
             $schema->create('usuarios_empresa', function (Blueprint $table) {
                 $table->id();
@@ -27,6 +54,7 @@ return new class extends Migration
             });
         }
 
+        // 2. Equipos de cómputo registrados en el taller
         if (! $schema->hasTable('equipos_taller')) {
             $schema->create('equipos_taller', function (Blueprint $table) {
                 $table->id();
@@ -40,6 +68,7 @@ return new class extends Migration
             });
         }
 
+        // 3. Órdenes de reparación vinculadas a equipos
         if (! $schema->hasTable('ordenes_reparacion')) {
             $schema->create('ordenes_reparacion', function (Blueprint $table) {
                 $table->id();
@@ -55,6 +84,7 @@ return new class extends Migration
             });
         }
 
+        // 4. Transferencias de refacciones o artículos entre sucursales
         if (! $schema->hasTable('transferencias_taller')) {
             $schema->create('transferencias_taller', function (Blueprint $table) {
                 $table->id();
@@ -71,6 +101,7 @@ return new class extends Migration
             });
         }
 
+        // 5. Promociones y combos de servicios del taller
         if (! $schema->hasTable('promociones_combos_taller')) {
             $schema->create('promociones_combos_taller', function (Blueprint $table) {
                 $table->id();
@@ -87,6 +118,14 @@ return new class extends Migration
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Reversión de migración en `giro_reparacion_computadoras` (down)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Revierte la migración eliminando las tablas creadas en orden inverso
+     * sobre la conexión `giro_reparacion_computadoras`.
+     */
     public function down(): void
     {
         $schema = Schema::connection('giro_reparacion_computadoras');

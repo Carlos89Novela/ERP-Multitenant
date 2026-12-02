@@ -1,12 +1,28 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador de Inventario del Taller de Computadoras
+ * (InventarioTallerController) — ERP Multitenant
+ * ============================================================================
+ * Coordina las operaciones de catálogo, existencias, movimientos, ajustes y
+ * traspasos de inventario para el giro de reparación de computadoras:
+ * - Validación de contexto de operador de inventario.
+ * - Alta de categorías y productos/refacciones (`CatalogoInventarioTallerService`).
+ * - Registro de entradas (`RegistrarEntradaTallerService`), salidas directas,
+ *   consumos en órdenes de reparación (`SalidasYConsumosTallerService`) y
+ *   ajustes (`AjusteInventarioTallerService`).
+ * - Solicitud, despacho a tránsito, recepción en destino, cancelación y
+ *   cancelación de faltantes en transferencias
+ *   (`TraspasosInventarioTallerService`).
+ * - Consolidación de datos del panel (`datosPanel`) y renderizado de la vista
+ *   principal según sección o ruta activa (`index`).
+ */
+
 namespace Giros\ReparacionComputadoras\Controllers;
 
 use Giros\ReparacionComputadoras\Models\AlmacenTaller;
 use Giros\ReparacionComputadoras\Models\CategoriaRefaccionTaller;
-use Illuminate\Contracts\View\View as ViewContract;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\View;
 use Giros\ReparacionComputadoras\Models\ProductoTaller;
 use Giros\ReparacionComputadoras\Models\TransferenciaInventarioTaller;
 use Giros\ReparacionComputadoras\Models\UsuarioTaller;
@@ -18,11 +34,22 @@ use Giros\ReparacionComputadoras\Services\GestionAlmacenesTallerService;
 use Giros\ReparacionComputadoras\Services\RegistrarEntradaTallerService;
 use Giros\ReparacionComputadoras\Services\SalidasYConsumosTallerService;
 use Giros\ReparacionComputadoras\Services\TraspasosInventarioTallerService;
+use Illuminate\Contracts\View\View as ViewContract;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\View;
 
 class InventarioTallerController
 {
+    // ------------------------------------------------------------------------
+    // Resolución y validación del operador de inventario
+    // ------------------------------------------------------------------------
+
+    /**
+     * Obtiene el usuario del taller desde los atributos de la solicitud y
+     * valida que cuente con permisos de operación de inventario.
+     */
     private function propietario(Request $request): UsuarioTaller
     {
         /** @var UsuarioTaller|null $usuario */
@@ -31,6 +58,13 @@ class InventarioTallerController
         return ContextoPropietarioTaller::validarOperadorInventario($usuario);
     }
 
+    // ------------------------------------------------------------------------
+    // Catálogo de categorías y productos/refacciones
+    // ------------------------------------------------------------------------
+
+    /**
+     * Valida y crea una nueva categoría de refacciones o artículos.
+     */
     public function storeCategoria(Request $request, CatalogoInventarioTallerService $catalogo): RedirectResponse
     {
         $this->propietario($request);
@@ -46,6 +80,10 @@ class InventarioTallerController
         return back()->with('success', "Categoría {$categoria->nombre} creada correctamente.");
     }
 
+    /**
+     * Valida y registra un nuevo producto o refacción en el catálogo del
+     * taller.
+     */
     public function storeProducto(Request $request, CatalogoInventarioTallerService $catalogo): RedirectResponse
     {
         $this->propietario($request);
@@ -65,6 +103,14 @@ class InventarioTallerController
         return back()->with('success', "Producto {$producto->nombre} ({$producto->sku}) registrado.");
     }
 
+    // ------------------------------------------------------------------------
+    // Entradas, salidas directas, consumos en orden y ajustes de stock
+    // ------------------------------------------------------------------------
+
+    /**
+     * Valida y registra una entrada de mercancía o refacciones en el almacén
+     * indicado.
+     */
     public function storeEntrada(Request $request, RegistrarEntradaTallerService $entradas): RedirectResponse
     {
         $propietario = $this->propietario($request);
@@ -87,6 +133,10 @@ class InventarioTallerController
         return back()->with('success', "Entrada {$recepcion->folio} registrada en {$almacen->nombre}.");
     }
 
+    /**
+     * Valida y registra una salida directa de inventario para el producto y
+     * almacén seleccionados.
+     */
     public function storeSalidaDirecta(Request $request, SalidasYConsumosTallerService $salidas): RedirectResponse
     {
         $propietario = $this->propietario($request);
@@ -110,6 +160,10 @@ class InventarioTallerController
         return back()->with('success', "Salida directa registrada para {$producto->nombre}.");
     }
 
+    /**
+     * Valida y aplica un consumo de refacción o producto vinculado a una
+     * orden de reparación.
+     */
     public function storeConsumoOrden(Request $request, SalidasYConsumosTallerService $salidas): RedirectResponse
     {
         $propietario = $this->propietario($request);
@@ -133,6 +187,10 @@ class InventarioTallerController
         return back()->with('success', "Consumo {$mov->folio} aplicado a la orden de reparación.");
     }
 
+    /**
+     * Valida y ejecuta un ajuste de existencia hacia una cantidad objetivo en
+     * el almacén indicado.
+     */
     public function storeAjuste(Request $request, AjusteInventarioTallerService $ajustes): RedirectResponse
     {
         $propietario = $this->propietario($request);
@@ -154,6 +212,14 @@ class InventarioTallerController
         return back()->with('success', "Ajuste de inventario aplicado a {$producto->nombre}.");
     }
 
+    // ------------------------------------------------------------------------
+    // Transferencias y traspasos entre almacenes
+    // ------------------------------------------------------------------------
+
+    /**
+     * Valida y crea una solicitud de traspaso entre el almacén de origen y
+     * el almacén de destino.
+     */
     public function storeTransferencia(Request $request, TraspasosInventarioTallerService $traspasos): RedirectResponse
     {
         $propietario = $this->propietario($request);
@@ -177,6 +243,9 @@ class InventarioTallerController
         return back()->with('success', "Solicitud de traspaso {$trf->folio} creada.");
     }
 
+    /**
+     * Despacha una transferencia existente hacia el almacén de tránsito.
+     */
     public function despacharTransferencia(
         Request $request,
         int $transferenciaId,
@@ -196,6 +265,9 @@ class InventarioTallerController
         return back()->with('success', "Traspaso {$actualizada->folio} despachado a almacén de tránsito.");
     }
 
+    /**
+     * Registra la recepción de una transferencia en el almacén destino.
+     */
     public function recibirTransferencia(
         Request $request,
         int $transferenciaId,
@@ -215,6 +287,9 @@ class InventarioTallerController
         return back()->with('success', "Traspaso {$actualizada->folio} recibido en almacén destino.");
     }
 
+    /**
+     * Cancela una solicitud de traspaso completa con su motivo correspondiente.
+     */
     public function cancelarTransferencia(
         Request $request,
         int $transferenciaId,
@@ -233,7 +308,10 @@ class InventarioTallerController
         return back()->with('success', "Traspaso {$actualizada->folio} cancelado.");
     }
 
-
+    /**
+     * Cancela un detalle faltante dentro de una transferencia sin cancelar el
+     * traspaso completo.
+     */
     public function cancelarDetalleFaltante(
         Request $request,
         int $transferenciaId,
@@ -257,6 +335,10 @@ class InventarioTallerController
 
         return back()->with('success', "Faltante cancelado en {$actualizada->folio} sin cancelar el traspaso completo.");
     }
+
+    // ------------------------------------------------------------------------
+    // Consolidación de datos y renderizado del panel de inventario
+    // ------------------------------------------------------------------------
 
     /**
      * Datos consolidados para la vista principal de inventario y consulta entre almacenes.
@@ -295,6 +377,10 @@ class InventarioTallerController
         ];
     }
 
+    /**
+     * Renderiza la vista principal del panel de inventario con los datos del
+     * panel, configuración visual, sección activa, categorías y productos.
+     */
     public function index(
         Request $request,
         GestionAlmacenesTallerService $almacenesService,
@@ -305,6 +391,7 @@ class InventarioTallerController
 
         $datos = $this->datosPanel($request, $almacenesService, $consultaService);
 
+        // Consultar empresa y plantilla activa en la conexión principal
         $empresa = DB::connection('mysql')
             ->table('empresas')
             ->where('id', $propietario->empresa_id)
@@ -322,6 +409,7 @@ class InventarioTallerController
         require_once __DIR__ . '/AutogestionTallerController.php';
         $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito((int) $propietario->empresa_id, 'internas');
 
+        // Determinar sección activa a partir de la ruta nombrada o parámetro
         $seccion = (string) ($request->route('seccion') ?? $request->query('seccion', 'general'));
         if ($request->routeIs('taller.computadoras.inventario.salidas_ajustes')) {
             $seccion = 'salidas_ajustes';
@@ -330,6 +418,7 @@ class InventarioTallerController
         } elseif ($request->routeIs('taller.computadoras.inventario.movimientos')) {
             $seccion = 'movimientos';
         }
+
         $categorias = CategoriaRefaccionTaller::query()->orderBy('nombre')->get();
         $productos = ProductoTaller::query()->with('categoria')->orderBy('nombre')->get();
 

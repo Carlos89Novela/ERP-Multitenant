@@ -1,5 +1,25 @@
 <?php
 
+/**
+ * ============================================================================
+ * Servicio de Traspasos y Transferencias de Inventario del Taller
+ * (TraspasosInventarioTallerService) — ERP Multitenant
+ * ============================================================================
+ * Gestiona el ciclo completo de traspasos inter-almacén con almacén de
+ * tránsito y notificaciones en el giro de reparación de computadoras:
+ * - Creación de solicitudes de traspaso y notificación al almacén origen
+ *   (`solicitarTraspaso`).
+ * - Despacho hacia almacén de tránsito con validación de sucursal origen,
+ *   salida en origen, ingreso en tránsito y registro en kárdex
+ *   (`despacharATransito`).
+ * - Recepción total o parcial en destino con recálculo de costo promedio
+ *   ponderado, descarga de tránsito y control de faltantes (`recibirEnDestino`).
+ * - Cancelación de faltantes por línea devolviendo saldo a origen
+ *   (`cancelarDetalleFaltante`) y cancelación de solicitudes pendientes
+ *   (`cancelarSolicitud`).
+ * - Normalización, validaciones de solicitud y helpers de formato/notificación.
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Giros\ReparacionComputadoras\Models\AlmacenTaller;
@@ -10,6 +30,7 @@ use Giros\ReparacionComputadoras\Models\ProductoTaller;
 use Giros\ReparacionComputadoras\Models\TransferenciaInventarioTaller;
 use Giros\ReparacionComputadoras\Models\TransferenciaInventarioTallerDetalle;
 use Giros\ReparacionComputadoras\Models\UsuarioTaller;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -17,12 +38,24 @@ use Illuminate\Validation\ValidationException;
 
 class TraspasosInventarioTallerService
 {
+    // ------------------------------------------------------------------------
+    // Constante de estado parcial y constructor del servicio
+    // ------------------------------------------------------------------------
+
     public const ESTADO_PARCIAL_PENDIENTE = 'parcial_pendiente';
 
     public function __construct(
         private GestionAlmacenesTallerService $almacenesService
     ) {}
 
+    // ------------------------------------------------------------------------
+    // Notificaciones de eventos de traspaso
+    // ------------------------------------------------------------------------
+
+    /**
+     * Registra una notificación no leída vinculada al traspaso para el almacén
+     * destinatario indicado.
+     */
     private function crearNotificacion(
         int $transferenciaId,
         int $almacenDestinatarioId,
@@ -41,6 +74,14 @@ class TraspasosInventarioTallerService
         ]);
     }
 
+    // ------------------------------------------------------------------------
+    // Solicitud de traspaso entre almacenes
+    // ------------------------------------------------------------------------
+
+    /**
+     * Crea una solicitud de traspaso en estado `solicitada` validando
+     * disponibilidad en origen y notificando al almacén solicitante/origen.
+     */
     public function solicitarTraspaso(
         AlmacenTaller $origen,
         AlmacenTaller $destino,
@@ -136,6 +177,14 @@ class TraspasosInventarioTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Despacho hacia almacén de tránsito
+    // ------------------------------------------------------------------------
+
+    /**
+     * Despacha total o parcialmente las partidas de una solicitud hacia el
+     * almacén de tránsito, registrando salidas en origen y entradas en tránsito.
+     */
     public function despacharATransito(
         TransferenciaInventarioTaller $transferencia,
         ?UsuarioTaller $usuario,
@@ -196,7 +245,8 @@ class TraspasosInventarioTallerService
             sort($productoIds);
             ProductoTaller::query()->whereIn('id', $productoIds)->lockForUpdate()->get();
 
-                        $rolUsuario = strtolower(trim((string) ($usuario->rol_empresa ?? '')));
+            // Restringir despacho a propietario global o personal de la sucursal origen
+            $rolUsuario = strtolower(trim((string) ($usuario->rol_empresa ?? '')));
             $esPropGlobal = ($rolUsuario === 'propietario');
             $sucursalOrigenId = $origen->sucursal_id !== null ? (int) $origen->sucursal_id : null;
             $sucursalUsuarioId = $usuario?->sucursal_id !== null ? (int) $usuario->sucursal_id : null;
@@ -271,6 +321,7 @@ class TraspasosInventarioTallerService
                     'subtotal' => $subtotal,
                 ]);
 
+                // Rebajar existencia en origen y registrar salida de transferencia
                 $cantOrigenAnt = (string) $existenciaOrigen->cantidad;
                 $cantOrigenNueva = bcsub($cantOrigenAnt, $cantidadDespacho, 4);
                 $existenciaOrigen->update(['cantidad' => $cantOrigenNueva]);
@@ -293,6 +344,7 @@ class TraspasosInventarioTallerService
                     'ocurrido_at' => $ahora,
                 ]);
 
+                // Cargar existencia en almacén de tránsito y registrar movimiento en custodia
                 /** @var ExistenciaAlmacenTaller|null $existenciaTransito */
                 $existenciaTransito = ExistenciaAlmacenTaller::query()
                     ->where('almacen_id', $transitoBloqueado->id)
@@ -367,6 +419,15 @@ class TraspasosInventarioTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Recepción total o parcial en almacén de destino
+    // ------------------------------------------------------------------------
+
+    /**
+     * Registra la recepción de mercancía en el almacén destino, descargando
+     * del almacén de tránsito, recalculando el costo promedio ponderado y
+     * marcando el traspaso como `parcial_pendiente` o `completada`.
+     */
     public function recibirEnDestino(
         TransferenciaInventarioTaller $transferencia,
         ?UsuarioTaller $usuario,
@@ -485,6 +546,7 @@ class TraspasosInventarioTallerService
                     $huboRecepcionEnEstaOperacion = true;
                     $resumenRecibidos[] = "{$detalle->producto->nombre}: +{$cantidadRecibidaAhora} (total {$nuevaCantidadRecibidaTotal}/{$cantidadDespachada})";
 
+                    // Descargar custodia del almacén de tránsito
                     if ($transito !== null) {
                         /** @var ExistenciaAlmacenTaller|null $existenciaTrns */
                         $existenciaTrns = ExistenciaAlmacenTaller::query()
@@ -503,6 +565,7 @@ class TraspasosInventarioTallerService
                         }
                     }
 
+                    // Ingresar al almacén destino recalculando costo promedio ponderado
                     /** @var ExistenciaAlmacenTaller|null $existenciaDestino */
                     $existenciaDestino = ExistenciaAlmacenTaller::query()
                         ->where('almacen_id', $destino->id)
@@ -611,6 +674,15 @@ class TraspasosInventarioTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Cancelación de faltantes por partida y cancelación de solicitudes
+    // ------------------------------------------------------------------------
+
+    /**
+     * Cancela el faltante pendiente de una partida en tránsito/parcial,
+     * retornando la mercancía no recibida desde tránsito al almacén origen y
+     * reevaluando el estado global de la transferencia.
+     */
     public function cancelarDetalleFaltante(
         TransferenciaInventarioTaller $transferencia,
         int $detalleId,
@@ -763,6 +835,10 @@ class TraspasosInventarioTallerService
         }, 3);
     }
 
+    /**
+     * Cancela o rechaza una solicitud de traspaso que aún se encuentra en
+     * estado `solicitada` y notifica al almacén destino.
+     */
     public function cancelarSolicitud(
         TransferenciaInventarioTaller $transferencia,
         ?UsuarioTaller $usuario,
@@ -809,6 +885,13 @@ class TraspasosInventarioTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Normalización, validación de solicitud y formato decimal
+    // ------------------------------------------------------------------------
+
+    /**
+     * Normaliza el motivo y las líneas solicitadas para el traspaso.
+     */
     private function normalizarSolicitud(array $datos): array
     {
         $motivo = is_string($datos['motivo'] ?? null) ? trim((string) $datos['motivo']) : '';
@@ -834,6 +917,10 @@ class TraspasosInventarioTallerService
         ];
     }
 
+    /**
+     * Valida almacenes físicos activos, sucursales activas, no duplicidad de
+     * productos, motivo y cantidades positivas en la solicitud.
+     */
     private function validarSolicitud(AlmacenTaller $origen, AlmacenTaller $destino, array $datos): void
     {
         if ($origen->id === $destino->id) {
@@ -905,6 +992,10 @@ class TraspasosInventarioTallerService
         }
     }
 
+    /**
+     * Convierte y formatea un valor numérico a cadena decimal de 4 posiciones,
+     * o devuelve cadena vacía si no es un número finito válido.
+     */
     private function normalizarDecimal(mixed $valor): string
     {
         if (! is_int($valor) && ! is_float($valor) && ! is_string($valor)) {

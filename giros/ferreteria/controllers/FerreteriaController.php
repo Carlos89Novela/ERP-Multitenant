@@ -1,5 +1,17 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador del Giro de Ferretería (FerreteriaController) — ERP Multitenant
+ * ============================================================================
+ * Administra el módulo operativo específico para empresas del giro de
+ * ferretería sobre la conexión `giro_ferreteria`:
+ * - Resolución y validación de empresa activa, licencia vigente y giro.
+ * - Resolución de configuración visual (`TemplateConfiguracion`).
+ * - Listado y registro de artículos (`productos_ferreteria`).
+ * - Alta y alternancia de estado de promociones (`promociones_descuentos_ferreteria`).
+ */
+
 namespace Giros\Ferreteria\Controllers;
 
 use App\Http\Controllers\Controller;
@@ -12,6 +24,15 @@ use Illuminate\View\View;
 
 class FerreteriaController extends Controller
 {
+    // ------------------------------------------------------------------------
+    // Resolución de contexto empresarial y configuración visual
+    // ------------------------------------------------------------------------
+
+    /**
+     * Obtiene la empresa del usuario autenticado y valida que esté activa,
+     * que su licencia no esté suspendida por morosidad y que pertenezca al
+     * giro `ferreteria`.
+     */
     private function resolverEmpresaActiva(Request $request): Empresa
     {
         $user = $request->user();
@@ -32,6 +53,11 @@ class FerreteriaController extends Controller
         return $empresa;
     }
 
+    /**
+     * Resuelve la plantilla visual activa de la empresa, recurriendo a la
+     * configuración global de plataforma o a los valores por defecto si no
+     * existe un registro específico.
+     */
     private function resolverTemplate(Empresa $empresa): TemplateConfiguracion
     {
         return TemplateConfiguracion::query()
@@ -47,18 +73,28 @@ class FerreteriaController extends Controller
             ?? new TemplateConfiguracion(TemplateConfiguracion::defaultsPlataforma());
     }
 
+    // ------------------------------------------------------------------------
+    // Vista principal y gestión de artículos de ferretería
+    // ------------------------------------------------------------------------
+
+    /**
+     * Muestra el tablero principal del giro de ferretería con los últimos 100
+     * artículos registrados y las promociones de la empresa.
+     */
     public function index(Request $request): View
     {
         $empresa = $this->resolverEmpresaActiva($request);
         $template = $this->resolverTemplate($empresa);
         $conn = DB::connection('giro_ferreteria');
 
+        // Consultar catálogo reciente de artículos de la empresa
         $productos = $conn->table('productos_ferreteria')
             ->where('empresa_id', $empresa->id)
             ->orderByDesc('id')
             ->limit(100)
             ->get();
 
+        // Consultar promociones y descuentos configurados para la empresa
         $promociones = $conn->table('promociones_descuentos_ferreteria')
             ->where('empresa_id', $empresa->id)
             ->orderByDesc('id')
@@ -72,9 +108,14 @@ class FerreteriaController extends Controller
         ]);
     }
 
+    /**
+     * Valida y registra un nuevo artículo en `productos_ferreteria` para la
+     * empresa activa.
+     */
     public function storeProducto(Request $request): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
+
         $data = $request->validate([
             'sku' => ['nullable', 'string', 'max:80'],
             'nombre' => ['required', 'string', 'max:160'],
@@ -100,9 +141,18 @@ class FerreteriaController extends Controller
         return redirect()->route('giro.ferreteria.index')->with('status', 'Artículo registrado en el catálogo de ferretería.');
     }
 
+    // ------------------------------------------------------------------------
+    // Gestión de promociones y descuentos
+    // ------------------------------------------------------------------------
+
+    /**
+     * Valida y crea una nueva promoción o descuento en
+     * `promociones_descuentos_ferreteria` para la empresa activa.
+     */
     public function storePromocion(Request $request): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
+
         $data = $request->validate([
             'nombre' => ['required', 'string', 'max:140'],
             'proveedor_campana' => ['nullable', 'string', 'max:120'],
@@ -124,19 +174,31 @@ class FerreteriaController extends Controller
         return redirect()->route('giro.ferreteria.index')->with('status', 'Promoción / descuento de ferretería registrada.');
     }
 
+    /**
+     * Alterna el estado (`activa`) de una promoción perteneciente a la empresa
+     * activa.
+     */
     public function togglePromocion(Request $request, int $promocionId): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
         $conn = DB::connection('giro_ferreteria');
-        $promo = $conn->table('promociones_descuentos_ferreteria')->where('id', $promocionId)->where('empresa_id', $empresa->id)->first();
+
+        // Verificar que la promoción exista y pertenezca a la empresa
+        $promo = $conn->table('promociones_descuentos_ferreteria')
+            ->where('id', $promocionId)
+            ->where('empresa_id', $empresa->id)
+            ->first();
+
         if (! $promo) {
             abort(404);
         }
 
-        $conn->table('promociones_descuentos_ferreteria')->where('id', $promocionId)->update([
-            'activa' => ! (bool) $promo->activa,
-            'updated_at' => now(),
-        ]);
+        $conn->table('promociones_descuentos_ferreteria')
+            ->where('id', $promocionId)
+            ->update([
+                'activa' => ! (bool) $promo->activa,
+                'updated_at' => now(),
+            ]);
 
         return redirect()->route('giro.ferreteria.index')->with('status', 'Estado de promoción actualizado.');
     }

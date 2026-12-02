@@ -1,5 +1,21 @@
 <?php
 
+/**
+ * ============================================================================
+ * Servicio de Salidas Directas y Consumos en Orden del Taller
+ * (SalidasYConsumosTallerService) — ERP Multitenant
+ * ============================================================================
+ * Ejecuta salidas de inventario y consumos de refacciones/materiales para
+ * órdenes de reparación en el giro de reparación de computadoras:
+ * - Salidas directas (ventas de mostrador/refacciones o bajas operativas)
+ *   descontando stock disponible (`registrarSalidaDirecta`).
+ * - Consumos en órdenes de reparación con soporte a reservas activas o
+ *   parciales y actualización del kárdex (`consumirEnOrdenReparacion`).
+ * - Validaciones base de almacén, sucursal, producto, cantidad y motivo
+ *   (`validarOperacionBase`), normalización decimal (`normalizarDecimal`) y
+ *   generación de folios de movimiento (`generarFolioMovimiento`).
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Giros\ReparacionComputadoras\Models\AlmacenTaller;
@@ -14,6 +30,10 @@ use Illuminate\Validation\ValidationException;
 
 class SalidasYConsumosTallerService
 {
+    // ------------------------------------------------------------------------
+    // Salidas directas de inventario
+    // ------------------------------------------------------------------------
+
     /**
      * Registra una salida directa (por ejemplo, venta de refacción/accesorio
      * o baja operativa fuera de orden) descontando stock disponible.
@@ -33,6 +53,7 @@ class SalidasYConsumosTallerService
     ): ExistenciaAlmacenTaller {
         ContextoPropietarioTaller::validarOperadorInventario($usuario);
 
+        // Normalizar cantidad, motivo y datos de referencia externa
         $cantidad = $this->normalizarDecimal($datos['cantidad'] ?? null);
         $motivo = is_string($datos['motivo'] ?? null) ? trim((string) $datos['motivo']) : '';
         $refTipo = is_string($datos['referencia_tipo'] ?? null) && trim((string) $datos['referencia_tipo']) !== ''
@@ -77,6 +98,7 @@ class SalidasYConsumosTallerService
             $costoPromedio = (string) $existencia->costo_promedio;
             $disponible = bcsub($cantidadAnterior, $cantidadReservada, 4);
 
+            // Verificar que haya suficiente existencia libre de reserva para descontar
             if (bccomp($cantidad, $disponible, 4) === 1) {
                 throw ValidationException::withMessages([
                     'cantidad' => "La cantidad de salida ({$cantidad}) supera la existencia disponible ({$disponible}).",
@@ -89,6 +111,7 @@ class SalidasYConsumosTallerService
                 'cantidad' => $cantidadNueva,
             ]);
 
+            // Registrar salida en el kárdex
             MovimientoInventarioTaller::query()->create([
                 'empresa_id' => 1,
                 'almacen_id' => $almacenBloqueado->id,
@@ -114,6 +137,10 @@ class SalidasYConsumosTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Consumos de refacciones en órdenes de reparación
+    // ------------------------------------------------------------------------
+
     /**
      * Registra el consumo de refacciones/materiales para una orden de reparación.
      * Si existe reserva activa para la orden/almacén/producto, descuenta de la reserva
@@ -134,6 +161,7 @@ class SalidasYConsumosTallerService
     ): MovimientoInventarioTaller {
         ContextoPropietarioTaller::validarOperadorInventario($usuario);
 
+        // Resolver referencia de orden (ID o folio) y construir motivo por defecto si aplica
         $ordenIdRaw = filter_var($datos['orden_reparacion_id'] ?? null, FILTER_VALIDATE_INT);
         $ordenId = ($ordenIdRaw !== false && (int) $ordenIdRaw > 0) ? (int) $ordenIdRaw : null;
         $ordenFolio = is_string($datos['orden_folio'] ?? null) && trim((string) $datos['orden_folio']) !== ''
@@ -183,6 +211,7 @@ class SalidasYConsumosTallerService
                 ]);
             }
 
+            // Buscar reserva activa o parcial vinculada a la orden para descontar de ella
             /** @var ReservaInventarioTaller|null $reserva */
             $reserva = ReservaInventarioTaller::query()
                 ->where('almacen_id', $almacenBloqueado->id)
@@ -230,6 +259,7 @@ class SalidasYConsumosTallerService
                     $nuevaReservada = '0.0000';
                 }
             } else {
+                // Sin reserva previa, validar contra el saldo disponible no reservado
                 $disponible = bcsub($cantidadAnterior, $cantidadReservadaActual, 4);
                 if (bccomp($cantidad, $disponible, 4) === 1) {
                     throw ValidationException::withMessages([
@@ -245,6 +275,7 @@ class SalidasYConsumosTallerService
                 'cantidad_reservada' => $nuevaReservada,
             ]);
 
+            // Registrar consumo en el kárdex referenciado a la orden de reparación
             /** @var MovimientoInventarioTaller $movimiento */
             $movimiento = MovimientoInventarioTaller::query()->create([
                 'empresa_id' => 1,
@@ -268,6 +299,14 @@ class SalidasYConsumosTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Validaciones base y utilidades de formato/folio
+    // ------------------------------------------------------------------------
+
+    /**
+     * Valida que el almacén, sucursal física (si no es virtual), producto,
+     * cantidad y motivo sean operativos y válidos.
+     */
     private function validarOperacionBase(
         AlmacenTaller $almacen,
         ProductoTaller $producto,
@@ -308,6 +347,10 @@ class SalidasYConsumosTallerService
         }
     }
 
+    /**
+     * Convierte y formatea un valor numérico a cadena decimal de 4 posiciones,
+     * o devuelve cadena vacía si no es un número finito válido.
+     */
     private function normalizarDecimal(mixed $valor): string
     {
         if (! is_int($valor) && ! is_float($valor) && ! is_string($valor)) {
@@ -322,6 +365,9 @@ class SalidasYConsumosTallerService
         return number_format((float) $limpio, 4, '.', '');
     }
 
+    /**
+     * Genera un folio único con timestamp y sufijo aleatorio para movimientos.
+     */
     private function generarFolioMovimiento(): string
     {
         return 'MOV-' . now()->format('YmdHisv') . '-' . Str::upper(Str::random(6));
