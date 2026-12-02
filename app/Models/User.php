@@ -1,5 +1,14 @@
 <?php
 
+/**
+ * ============================================================================
+ * Modelo User — ERP Multitenant
+ * ============================================================================
+ * Modelo autenticable para usuarios de plataforma y vinculación empresarial,
+ * protegiendo la inmutabilidad y no eliminación de la cuenta principal del
+ * operador de plataforma y exponiendo verificadores de rol y pertenencia.
+ */
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -12,6 +21,15 @@ class User extends Authenticatable
 {
     use HasFactory, Notifiable;
 
+    // ------------------------------------------------------------------------
+    // Configuración de asignación masiva, ocultación y casts
+    // ------------------------------------------------------------------------
+
+    /**
+     * Atributos permitidos para asignación masiva.
+     *
+     * @var list<string>
+     */
     protected $fillable = [
         'name',
         'email',
@@ -24,11 +42,21 @@ class User extends Authenticatable
         'es_operador_principal',
     ];
 
+    /**
+     * Atributos sensibles ocultos en serializaciones de modelo.
+     *
+     * @var list<string>
+     */
     protected $hidden = [
         'password',
         'remember_token',
     ];
 
+    /**
+     * Conversión de tipos para fechas, contraseña hasheada y banderas de rol.
+     *
+     * @return array<string, string>
+     */
     protected function casts(): array
     {
         return [
@@ -41,6 +69,14 @@ class User extends Authenticatable
         ];
     }
 
+    // ------------------------------------------------------------------------
+    // Eventos del ciclo de vida (protección del operador principal)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Registra guardas de modelo para impedir que la cuenta principal del
+     * operador de plataforma pierda sus privilegios o sea eliminada.
+     */
     protected static function booted(): void
     {
         static::updating(function (User $user): void {
@@ -60,21 +96,38 @@ class User extends Authenticatable
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Relaciones y comprobaciones de rol
+    // ------------------------------------------------------------------------
+
+    /**
+     * Empresa asociada al usuario (nula para operadores de plataforma).
+     */
     public function empresa(): BelongsTo
     {
         return $this->belongsTo(Empresa::class, 'empresa_id');
     }
 
+    /**
+     * Indica si el usuario corresponde a la cuenta principal de plataforma.
+     */
     public function esOperadorPrincipal(): bool
     {
         return (bool) $this->es_operador_principal;
     }
 
+    /**
+     * Indica si el usuario tiene acceso como operador de plataforma (incluyendo
+     * al operador principal).
+     */
     public function esOperadorPlataforma(): bool
     {
         return (bool) $this->es_operador_plataforma || (bool) $this->es_operador_principal;
     }
 
+    /**
+     * Indica si el usuario tiene rol o marca de propietario de empresa.
+     */
     public function esPropietario(): bool
     {
         return (bool) $this->es_propietario || $this->role === 'propietario';

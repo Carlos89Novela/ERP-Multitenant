@@ -1,5 +1,24 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador de Órdenes del Taller de Computadoras
+ * (OrdenesTallerController) — ERP Multitenant (Persistencia en BD)
+ * ============================================================================
+ * Administra el listado, consulta detallada y actualización transaccional de
+ * órdenes de reparación directamente en la base de datos del giro
+ * (`erp_reparacion_computadoras`), eliminando la dependencia de archivos JSON:
+ * - Validación de roles operativos permitidos (`propietario`, `gerente`,
+ *   `subgerente`, `admin`, `administrador`).
+ * - Resolución de empresa activa, conexión de BD del giro y lectura/
+ *   normalización de órdenes desde base de datos.
+ * - Consulta del listado filtrado (`index`) y detalle con equipo de trabajo y
+ *   catálogo de refacciones/existencias (`ver`).
+ * - Validación de reglas de negocio, transición de estados, autorización de
+ *   cotizaciones, consumo de refacciones reservadas y registro en bitácoras e
+ *   historial dentro de una transacción (`actualizar`).
+ */
+
 namespace Giros\ReparacionComputadoras\Controllers;
 
 use Giros\ReparacionComputadoras\Models\UsuarioTaller;
@@ -13,6 +32,12 @@ use Illuminate\View\View as ViewContract;
 
 class OrdenesTallerController extends Controller
 {
+    // ------------------------------------------------------------------------
+    // Constantes de roles, conexión y reglas de negocio
+    // ------------------------------------------------------------------------
+
+    private const CONEXION_GIRO = 'taller_rep_db';
+
     private const ROLES_PERMITIDOS = [
         'propietario',
         'gerente',
@@ -21,6 +46,10 @@ class OrdenesTallerController extends Controller
         'administrador',
     ];
 
+    /**
+     * Determina si el rol indicado tiene permiso para consultar o gestionar
+     * órdenes de reparación.
+     */
     protected function rolPermitido(?string $rol): bool
     {
         $limpio = mb_strtolower(trim((string) $rol));
@@ -32,9 +61,14 @@ class OrdenesTallerController extends Controller
                 return true;
             }
         }
+
         return false;
     }
 
+    /**
+     * Obtiene el registro de la empresa vinculada al usuario desde la conexión
+     * `mysql`.
+     */
     protected function resolverEmpresa($usuario)
     {
         return DB::connection('mysql')
@@ -43,93 +77,193 @@ class OrdenesTallerController extends Controller
             ->first();
     }
 
-    protected function directorioDatosEmpresa(int $empresaId): string
+    /**
+     * Configura y devuelve la conexión de base de datos del giro de
+     * reparación de computadoras (`erp_reparacion_computadoras`).
+     */
+    protected function conexionGiro()
     {
-        $candidatos = [
-            base_path("giros/reparacion_computadoras/storage/empresa_{$empresaId}"),
-            storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}"),
-            storage_path("app/reparacion_computadoras/empresa_{$empresaId}"),
-        ];
-        foreach ($candidatos as $dir) {
-            if (is_dir($dir)) {
-                return $dir;
+        $dbCfg = config('database.connections.mysql', []);
+        $dbCfg['database'] = 'erp_reparacion_computadoras';
+        config(['database.connections.' . self::CONEXION_GIRO => $dbCfg]);
+        DB::purge(self::CONEXION_GIRO);
+
+        return DB::connection(self::CONEXION_GIRO);
+    }
+
+    /**
+     * Detecta el nombre de tabla de órdenes existente en la base de datos del giro.
+     */
+    protected function resolverTablaOrdenes(): string
+    {
+        $this->conexionGiro();
+        $schema = Schema::connection(self::CONEXION_GIRO);
+
+        foreach (['ordenes_reparacion', 'ordenes_taller', 'orden_servicios', 'ordenes'] as $candidata) {
+            if ($schema->hasTable($candidata)) {
+                return $candidata;
             }
         }
-        return $candidatos[0];
+
+        return 'ordenes_reparacion';
     }
 
-    protected function rutaOrdenesEmpresa(int $empresaId): string
+    /**
+     * Decodifica de forma segura un arreglo o JSON almacenado en una columna de BD.
+     */
+    protected function decodificarArreglo(mixed $valor): array
     {
-        return storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_ordenes.json");
+        if (is_array($valor)) {
+            return $valor;
+        }
+        if (! is_string($valor) || trim($valor) === '') {
+            return [];
+        }
+        $decoded = json_decode($valor, true);
+
+        return is_array($decoded) ? $decoded : [];
     }
 
-    protected function obtenerOrdenesCombinadas(int $empresaId): array
+    /**
+     * Normaliza un registro de orden proveniente de BD al formato esperado por
+     * las vistas de administración del taller.
+     */
+    protected function normalizarOrdenFila(object $fila): array
     {
+        $id = (int) ($fila->id ?? 0);
+        $folio = (string) ($fila->folio ?? ('#' . ($id > 0 ? $id : 'ORD')));
+
+        return [
+            'id' => $id,
+            'folio' => $folio,
+            'cliente_id' => $fila->cliente_id ?? null,
+            'cliente_nombre' => (string) ($fila->cliente_nombre ?? $fila->cliente ?? 'Cliente'),
+            'cliente_correo' => (string) ($fila->cliente_correo ?? $fila->email ?? ''),
+            'equipo_cliente_id' => $fila->equipo_cliente_id ?? null,
+            'equipo' => (string) ($fila->equipo ?? $fila->equipo_tipo ?? 'Equipo'),
+            'tipo_equipo' => (string) ($fila->tipo_equipo ?? ''),
+            'serie' => (string) ($fila->serie ?? $fila->numero_serie ?? ''),
+            'servicio' => (string) ($fila->servicio ?? ''),
+            'falla' => (string) ($fila->falla ?? $fila->falla_reportada ?? ''),
+            'estado' => (string) ($fila->estado ?? 'Recepción'),
+            'sucursal_id' => isset($fila->sucursal_id) && $fila->sucursal_id !== '' && $fila->sucursal_id !== null ? (int) $fila->sucursal_id : null,
+            'asignado_a_id' => isset($fila->asignado_a_id) && $fila->asignado_a_id !== '' && $fila->asignado_a_id !== null
+                ? (int) $fila->asignado_a_id
+                : null,
+            'asignado_a_nombre' => isset($fila->asignado_a_nombre) && $fila->asignado_a_nombre !== ''
+                ? (string) $fila->asignado_a_nombre
+                : null,
+            'asignado_a_rol' => isset($fila->asignado_a_rol) && $fila->asignado_a_rol !== ''
+                ? (string) $fila->asignado_a_rol
+                : null,
+            'diagnostico' => (string) ($fila->diagnostico ?? ''),
+            'costo_estimado' => $fila->costo_estimado ?? null,
+            'costo_final' => $fila->costo_final ?? null,
+            'fecha_entrega' => $fila->fecha_entrega ?? null,
+            'actualizado_en' => (string) ($fila->actualizado_en ?? $fila->updated_at ?? $fila->creado_en ?? now()->format('Y-m-d H:i')),
+            'estado_revision_cotizacion' => (string) ($fila->estado_revision_cotizacion ?? 'Sin solicitar'),
+            'observacion_revision_cotizacion' => (string) ($fila->observacion_revision_cotizacion ?? ''),
+            'autorizacion' => (string) ($fila->autorizacion ?? 'Pendiente'),
+            'fecha_autorizacion' => $fila->fecha_autorizacion ?? null,
+            'cotizacion_resumen' => (string) ($fila->cotizacion_resumen ?? ''),
+            'servicios_sugeridos' => $this->decodificarArreglo($fila->servicios_sugeridos ?? null),
+            'motivos_servicios_sugeridos' => $this->decodificarArreglo($fila->motivos_servicios_sugeridos ?? null),
+            'cotizacion_items' => $this->decodificarArreglo($fila->cotizacion_items ?? null),
+            'articulos_sugeridos' => $this->decodificarArreglo($fila->articulos_sugeridos ?? null),
+            'cotizacion_opciones_inventario' => $this->decodificarArreglo($fila->cotizacion_opciones_inventario ?? null),
+            'partes_consumidas' => $this->decodificarArreglo($fila->partes_consumidas ?? null),
+            'bitacora_orden' => $this->decodificarArreglo($fila->bitacora_orden ?? null),
+            'bitacora_equipo' => $this->decodificarArreglo($fila->bitacora_equipo ?? null),
+            'historial' => $this->decodificarArreglo($fila->historial ?? null),
+        ];
+    }
+
+    /**
+     * Consulta, deduplica y ordena cronológicamente de forma descendente las
+     * órdenes registradas para la empresa desde la base de datos del giro.
+     */
+    protected function obtenerOrdenesBd(int $empresaId): array
+    {
+        $conn = $this->conexionGiro();
+        $tablaOrdenes = $this->resolverTablaOrdenes();
+        $schema = Schema::connection(self::CONEXION_GIRO);
+
+        if (! $schema->hasTable($tablaOrdenes)) {
+            return [];
+        }
+
+        $query = $conn->table($tablaOrdenes);
+        if ($schema->hasColumn($tablaOrdenes, 'empresa_id')) {
+            $query->where('empresa_id', $empresaId);
+        }
+
+        $filas = $query->orderByDesc('id')->get();
         $ordenes = [];
         $vistos = [];
 
-        $archivoPrincipal = $this->rutaOrdenesEmpresa($empresaId);
-        $archivos = [];
-        if (file_exists($archivoPrincipal)) {
-            $archivos[] = $archivoPrincipal;
-        }
-
-        foreach ($archivos as $archivo) {
-            $raw = @file_get_contents($archivo);
-            if (! $raw) {
+        foreach ($filas as $fila) {
+            $item = $this->normalizarOrdenFila($fila);
+            $clave = (string) ($item['folio'] !== '' ? $item['folio'] : $item['id']);
+            if (isset($vistos[$clave])) {
                 continue;
             }
-            $decoded = json_decode($raw, true);
-            if (! is_array($decoded)) {
-                continue;
-            }
-
-            $listaOrdenes = isset($decoded['ordenes']) && is_array($decoded['ordenes'])
-                ? $decoded['ordenes']
-                : (array_is_list($decoded) ? $decoded : []);
-
-            foreach ($listaOrdenes as $item) {
-                if (! is_array($item)) {
-                    continue;
-                }
-                $clave = (string) ($item['folio'] ?? $item['id'] ?? md5(json_encode($item)));
-                if (isset($vistos[$clave])) {
-                    continue;
-                }
-                $vistos[$clave] = true;
-
-                $ordenes[] = [
-                    'id' => (string) ($item['id'] ?? $clave),
-                    'folio' => (string) ($item['folio'] ?? ('#' . ($item['id'] ?? 'ORD'))),
-                    'cliente_nombre' => (string) ($item['cliente_nombre'] ?? $item['cliente'] ?? 'Cliente'),
-                    'cliente_correo' => (string) ($item['cliente_correo'] ?? $item['email'] ?? ''),
-                    'equipo' => (string) ($item['equipo'] ?? $item['equipo_tipo'] ?? 'Equipo'),
-                    'tipo_equipo' => (string) ($item['tipo_equipo'] ?? ''),
-                    'serie' => (string) ($item['serie'] ?? $item['numero_serie'] ?? ''),
-                    'servicio' => (string) ($item['servicio'] ?? ''),
-                    'falla' => (string) ($item['falla'] ?? $item['falla_reportada'] ?? ''),
-                    'estado' => (string) ($item['estado'] ?? 'Recepción'),
-                    'asignado_a_id' => isset($item['asignado_a_id']) && $item['asignado_a_id'] !== '' ? (int) $item['asignado_a_id'] : null,
-                    'asignado_a_nombre' => isset($item['asignado_a_nombre']) && $item['asignado_a_nombre'] !== '' ? (string) $item['asignado_a_nombre'] : null,
-                    'asignado_a_rol' => isset($item['asignado_a_rol']) && $item['asignado_a_rol'] !== '' ? (string) $item['asignado_a_rol'] : null,
-                    'diagnostico' => (string) ($item['diagnostico'] ?? ''),
-                    'costo_estimado' => $item['costo_estimado'] ?? null,
-                    'actualizado_en' => (string) ($item['actualizado_en'] ?? $item['creado_en'] ?? now()->format('Y-m-d H:i')),
-                    'estado_revision_cotizacion' => (string) ($item['estado_revision_cotizacion'] ?? 'Sin solicitar'),
-                    'observacion_revision_cotizacion' => (string) ($item['observacion_revision_cotizacion'] ?? ''),
-                    'autorizacion' => (string) ($item['autorizacion'] ?? 'Pendiente'),
-                    'fecha_autorizacion' => $item['fecha_autorizacion'] ?? null,
-                    'bitacora_orden' => is_array($item['bitacora_orden'] ?? null) ? $item['bitacora_orden'] : [],
-                    'bitacora_equipo' => is_array($item['bitacora_equipo'] ?? null) ? $item['bitacora_equipo'] : [],
-                    'historial' => is_array($item['historial'] ?? null) ? $item['historial'] : [],
-                ];
-            }
+            $vistos[$clave] = true;
+            $ordenes[] = $item;
         }
 
         usort($ordenes, fn ($a, $b) => strcmp((string) ($b['actualizado_en'] ?? ''), (string) ($a['actualizado_en'] ?? '')));
 
         return $ordenes;
     }
+
+    /**
+     * Carga los usuarios activos del equipo de trabajo de la empresa en la BD
+     * del giro.
+     */
+    protected function obtenerEquipoTrabajo(int $empresaId): array
+    {
+        $equipoTrabajo = [];
+
+        try {
+            $conn = $this->conexionGiro();
+            $schema = Schema::connection(self::CONEXION_GIRO);
+
+            if ($schema->hasTable('usuarios_empresa')) {
+                $filasEq = $conn->table('usuarios_empresa')
+                    ->where('empresa_id', $empresaId)
+                    ->where('activo', 1)
+                    ->orderBy('id')
+                    ->get();
+
+                foreach ($filasEq as $uEq) {
+                    $uSucId = isset($uEq->sucursal_id) && $uEq->sucursal_id !== '' && $uEq->sucursal_id !== null
+                        ? (int) $uEq->sucursal_id
+                        : null;
+
+                    $equipoTrabajo[] = [
+                        'id' => (int) ($uEq->id ?? 0),
+                        'name' => (string) ($uEq->name ?? $uEq->nombre ?? 'Usuario'),
+                        'email' => (string) ($uEq->email ?? ''),
+                        'rol_empresa' => (string) ($uEq->rol_empresa ?? $uEq->rol ?? 'usuario'),
+                        'sucursal_id' => $uSucId,
+                    ];
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return $equipoTrabajo;
+    }
+
+    // ------------------------------------------------------------------------
+    // Listado y consulta detallada de órdenes
+    // ------------------------------------------------------------------------
+
+    /**
+     * Muestra el detalle de una orden por folio o identificador desde BD,
+     * cargando el equipo de trabajo y el catálogo de refacciones con
+     * existencias disponibles.
+     */
     public function ver(Request $request, string $folio): ViewContract|RedirectResponse
     {
         View::addNamespace('taller_computadoras', base_path('giros/reparacion_computadoras/views'));
@@ -146,7 +280,7 @@ class OrdenesTallerController extends Controller
         require_once __DIR__ . '/AutogestionTallerController.php';
         $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito((int) $usuario->empresa_id, 'internas');
 
-        $todas = $this->obtenerOrdenesCombinadas((int) $usuario->empresa_id);
+        $todas = $this->obtenerOrdenesBd((int) $usuario->empresa_id);
         $orden = null;
         foreach ($todas as $item) {
             if ((string) ($item['folio'] ?? '') === $folio || (string) ($item['id'] ?? '') === $folio) {
@@ -160,42 +294,16 @@ class OrdenesTallerController extends Controller
                 ->with('error', "No se encontró la orden {$folio}.");
         }
 
-                $equipoTrabajo = [];
-        try {
-            $dbCfg = config('database.connections.mysql', []);
-            $dbCfg['database'] = 'erp_reparacion_computadoras';
-            config(['database.connections.taller_rep_db' => $dbCfg]);
-            \Illuminate\Support\Facades\DB::purge('taller_rep_db');
+        $equipoTrabajo = $this->obtenerEquipoTrabajo((int) $usuario->empresa_id);
 
-            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('usuarios_empresa')) {
-                $filasEq = \Illuminate\Support\Facades\DB::connection('taller_rep_db')
-                    ->table('usuarios_empresa')
-                    ->where('empresa_id', (int) $usuario->empresa_id)
-                    ->where('activo', 1)
-                    ->orderBy('id')
-                    ->get();
-
-                foreach ($filasEq as $uEq) {
-                    $equipoTrabajo[] = [
-                        'id' => (int) ($uEq->id ?? 0),
-                        'name' => (string) ($uEq->name ?? $uEq->nombre ?? 'Usuario'),
-                        'email' => (string) ($uEq->email ?? ''),
-                        'rol_empresa' => (string) ($uEq->rol_empresa ?? $uEq->rol ?? 'usuario'),
-                    ];
-                }
-            }
-        } catch (\Throwable $e) {
-        }
+        // Cargar productos de inventario con stock disponible y categoría inferida
         $productosInventario = [];
         try {
-            $dbCfg = config('database.connections.mysql', []);
-            $dbCfg['database'] = 'erp_reparacion_computadoras';
-            config(['database.connections.taller_rep_db' => $dbCfg]);
-            \Illuminate\Support\Facades\DB::purge('taller_rep_db');
-            $connTaller = \Illuminate\Support\Facades\DB::connection('taller_rep_db');
+            $connTaller = $this->conexionGiro();
+            $schemaTaller = Schema::connection(self::CONEXION_GIRO);
 
             $stockPorProd = [];
-            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('existencias_almacen_taller')) {
+            if ($schemaTaller->hasTable('existencias_almacen_taller')) {
                 foreach ($connTaller->table('existencias_almacen_taller')->get() as $ex) {
                     $pid = (int) ($ex->producto_id ?? 0);
                     $disp = max(0.0, (float) ($ex->cantidad_actual ?? 0) - (float) ($ex->cantidad_reservada ?? 0));
@@ -204,15 +312,19 @@ class OrdenesTallerController extends Controller
             }
 
             $catsPorId = [];
-            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('categorias_taller')) {
-                foreach ($connTaller->table('categorias_taller')->get() as $c) {
+            $tablaCats = $schemaTaller->hasTable('categorias_taller')
+                ? 'categorias_taller'
+                : ($schemaTaller->hasTable('categorias_refacciones') ? 'categorias_refacciones' : null);
+
+            if ($tablaCats !== null) {
+                foreach ($connTaller->table($tablaCats)->get() as $c) {
                     $catsPorId[(int) ($c->id ?? 0)] = (string) ($c->nombre ?? 'General');
                 }
             }
 
-            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('productos_taller')) {
+            if ($schemaTaller->hasTable('productos_taller')) {
                 $qProds = $connTaller->table('productos_taller')->where('activo', 1);
-                if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasColumn('productos_taller', 'empresa_id')) {
+                if ($schemaTaller->hasColumn('productos_taller', 'empresa_id')) {
                     $qProds->where('empresa_id', (int) $usuario->empresa_id);
                 }
                 foreach ($qProds->orderBy('nombre')->get() as $pr) {
@@ -256,6 +368,10 @@ class OrdenesTallerController extends Controller
         ]);
     }
 
+    /**
+     * Lista las órdenes de la empresa desde BD aplicando filtros de estado y
+     * búsqueda textual, junto con los miembros activos del equipo de trabajo.
+     */
     public function index(Request $request): ViewContract|RedirectResponse
     {
         View::addNamespace('taller_computadoras', base_path('giros/reparacion_computadoras/views'));
@@ -273,13 +389,31 @@ class OrdenesTallerController extends Controller
         require_once __DIR__ . '/AutogestionTallerController.php';
         $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito((int) $usuario->empresa_id, 'internas');
 
-        $todas = $this->obtenerOrdenesCombinadas((int) $usuario->empresa_id);
+        $todas = $this->obtenerOrdenesBd((int) $usuario->empresa_id);
         $filtroEstado = trim((string) $request->query('estado', ''));
         $busqueda = mb_strtolower(trim((string) $request->query('q', '')));
 
-        $ordenesFiltradas = array_values(array_filter($todas, function ($o) use ($filtroEstado, $busqueda) {
-            if ($filtroEstado !== '' && mb_strtolower($o['estado']) !== mb_strtolower($filtroEstado)) {
+        $hoyFecha = now()->toDateString();
+        $turnoAbierto = \Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController::turnoAbiertoParaAlmacen(null, (int) $usuario->empresa_id);
+        $inicioTurno = $turnoAbierto && !empty($turnoAbierto->abierto_en) ? substr((string)$turnoAbierto->abierto_en, 0, 10) : $hoyFecha;
+
+        $ordenesFiltradas = array_values(array_filter($todas, function ($o) use ($filtroEstado, $busqueda, $hoyFecha, $inicioTurno, $turnoAbierto) {
+            $estadoNorm = mb_strtolower(trim((string) ($o['estado'] ?? '')));
+
+            // Si no se filtra explícitamente por "Entregado", ocultar las órdenes ya cobradas/entregadas
+            if ($filtroEstado === '' && $estadoNorm === 'entregado') {
                 return false;
+            }
+            if ($filtroEstado !== '' && $estadoNorm !== mb_strtolower($filtroEstado)) {
+                return false;
+            }
+
+            // Mostrar únicamente órdenes del día en cuestión / turno activo cuando no hay una búsqueda por folio/cliente
+            if ($busqueda === '' && $filtroEstado === '') {
+                $fechaRef = substr((string) ($o['actualizado_en'] ?? ($o['updated_at'] ?? ($o['created_at'] ?? ''))), 0, 10);
+                if ($fechaRef !== '' && $fechaRef !== $hoyFecha && $fechaRef !== $inicioTurno) {
+                    return false;
+                }
             }
             if ($busqueda !== '') {
                 $texto = mb_strtolower(
@@ -293,39 +427,68 @@ class OrdenesTallerController extends Controller
                     return false;
                 }
             }
+
             return true;
         }));
 
-                $equipoTrabajo = [];
-        try {
-            $dbCfg = config('database.connections.mysql', []);
-            $dbCfg['database'] = 'erp_reparacion_computadoras';
-            config(['database.connections.taller_rep_db' => $dbCfg]);
-            \Illuminate\Support\Facades\DB::purge('taller_rep_db');
-            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('usuarios_empresa')) {
-                foreach (\Illuminate\Support\Facades\DB::connection('taller_rep_db')->table('usuarios_empresa')->where('empresa_id', (int) $usuario->empresa_id)->where('activo', 1)->orderBy('id')->get() as $uEq) {
-                    $equipoTrabajo[] = [
-                        'id' => (int) ($uEq->id ?? 0),
-                        'name' => (string) ($uEq->name ?? $uEq->nombre ?? 'Usuario'),
-                        'email' => (string) ($uEq->email ?? ''),
-                        'rol_empresa' => (string) ($uEq->rol_empresa ?? $uEq->rol ?? 'usuario'),
-                    ];
-                }
-            }
-        } catch (\Throwable $e) {
+        $equipoTrabajo = $this->obtenerEquipoTrabajo((int) $usuario->empresa_id);
+
+                $esPropietarioOrdenes = strtoupper(trim((string) ($usuario->rol_empresa ?? ''))) === 'PROPIETARIO';
+        $sucursalesOrdenes = $this->obtenerSucursalesOrdenes((int) $usuario->empresa_id);
+        $mapaSucursales = [];
+        foreach ($sucursalesOrdenes as $sItem) {
+            $mapaSucursales[(int) $sItem['id']] = (string) $sItem['nombre'];
         }
-return view('taller_computadoras::ordenes', [
+        $sucursalDefaultId = $sucursalesOrdenes[0]['id'] ?? 5;
+
+        foreach ($todas as &$ordItem) {
+            $sid = isset($ordItem['sucursal_id']) && $ordItem['sucursal_id'] !== null && $ordItem['sucursal_id'] !== ''
+                ? (int) $ordItem['sucursal_id']
+                : (int) $sucursalDefaultId;
+            $ordItem['sucursal_id'] = $sid;
+            $ordItem['sucursal_nombre'] = $mapaSucursales[$sid] ?? 'Sucursal Matriz';
+        }
+        unset($ordItem);
+
+        $filtroSucursal = $esPropietarioOrdenes ? trim((string) $request->query('sucursal_id', '')) : '';
+
+        foreach ($ordenesFiltradas as &$ordFilt) {
+            $sid = isset($ordFilt['sucursal_id']) && $ordFilt['sucursal_id'] !== null && $ordFilt['sucursal_id'] !== ''
+                ? (int) $ordFilt['sucursal_id']
+                : $sucursalDefaultId;
+            $ordFilt['sucursal_id'] = $sid;
+            $ordFilt['sucursal_nombre'] = $mapaSucursales[$sid] ?? ($sid === 7 ? 'Sucursal Norte' : 'Sucursal Matriz');
+        }
+        unset($ordFilt);
+
+        if ($filtroSucursal !== '') {
+            $ordenesFiltradas = array_values(array_filter($ordenesFiltradas, function ($o) use ($filtroSucursal) {
+                return (string) ($o['sucursal_id'] ?? '') === $filtroSucursal;
+            }));
+        }
+
+        return view('taller_computadoras::ordenes', [
             'configInternas' => $configInternas,
             'usuario' => $usuario,
             'empresa' => $empresa,
             'ordenes' => $ordenesFiltradas,
             'totalOrdenes' => count($todas),
             'filtroEstado' => $filtroEstado,
+            'filtroSucursal' => $filtroSucursal,
+            'sucursales' => $sucursalesOrdenes,
+            'esPropietario' => $esPropietarioOrdenes,
             'busqueda' => $request->query('q', ''),
             'equipoTrabajo' => $equipoTrabajo,
         ]);
     }
 
+    // ------------------------------------------------------------------------
+    // Reglas de validación y actualización transaccional en BD
+    // ------------------------------------------------------------------------
+
+    /**
+     * Indica si el costo estimado/final cambió respecto al valor anterior.
+     */
     private function costoCambio(mixed $actual, mixed $nuevo): bool
     {
         if ($actual === null || $actual === '') {
@@ -338,6 +501,12 @@ return view('taller_computadoras::ordenes', [
         return round((float) $actual, 2) !== round((float) $nuevo, 2);
     }
 
+    /**
+     * Valida las reglas de negocio y actualiza una orden en base de datos de
+     * forma transaccional (asignación de responsable, estado, diagnóstico,
+     * costo, cotización, servicios y artículos sugeridos, consumo de
+     * inventario y bitácoras/historial).
+     */
     public function actualizar(Request $request, string $folio): RedirectResponse
     {
         /** @var UsuarioTaller $usuario */
@@ -361,97 +530,107 @@ return view('taller_computadoras::ordenes', [
 
         $empresaId = (int) $usuario->empresa_id;
         $ahora = now()->format('Y-m-d H:i');
-        $archivoPrincipal = $this->rutaOrdenesEmpresa($empresaId);
+        $conn = $this->conexionGiro();
+        $tablaOrdenes = $this->resolverTablaOrdenes();
+        $schema = Schema::connection(self::CONEXION_GIRO);
 
-        if (! file_exists($archivoPrincipal)) {
-            return back()->with('error', "No se encontró el archivo de órdenes para la orden {$folio}.");
+        if (! $schema->hasTable($tablaOrdenes)) {
+            return back()->with('error', 'No existe la tabla de órdenes en la base de datos del giro.');
         }
 
-        $raw = @file_get_contents($archivoPrincipal);
-        $decoded = $raw ? json_decode($raw, true) : null;
-        if (! is_array($decoded)) {
-            return back()->with('error', 'No fue posible leer las órdenes registradas.');
-        }
+        $equipoTrabajo = $this->obtenerEquipoTrabajo($empresaId);
+        $columnasValidas = array_flip($schema->getColumnListing($tablaOrdenes));
 
-        $esListaRaiz = array_is_list($decoded);
-        $lista = $esListaRaiz ? $decoded : ($decoded['ordenes'] ?? []);
-        if (! is_array($lista)) {
-            return back()->with('error', 'Estructura de órdenes inválida.');
-        }
+        $resultado = $conn->transaction(function () use (
+            $conn,
+            $schema,
+            $tablaOrdenes,
+            $columnasValidas,
+            $request,
+            $datos,
+            $usuario,
+            $empresaId,
+            $folio,
+            $ahora,
+            $equipoTrabajo
+        ) {
+            $query = $conn->table($tablaOrdenes);
+            if ($schema->hasColumn($tablaOrdenes, 'empresa_id')) {
+                $query->where('empresa_id', $empresaId);
+            }
 
-        $encontrada = false;
-        $errorRegla = null;
-        $huboCambios = false;
-
-                $equipoTrabajo = [];
-        try {
-            $dbCfg = config('database.connections.mysql', []);
-            $dbCfg['database'] = 'erp_reparacion_computadoras';
-            config(['database.connections.taller_rep_db' => $dbCfg]);
-            \Illuminate\Support\Facades\DB::purge('taller_rep_db');
-            if (\Illuminate\Support\Facades\Schema::connection('taller_rep_db')->hasTable('usuarios_empresa')) {
-                foreach (\Illuminate\Support\Facades\DB::connection('taller_rep_db')->table('usuarios_empresa')->where('empresa_id', $empresaId)->where('activo', 1)->get() as $uEq) {
-                    $equipoTrabajo[] = [
-                        'id' => (int) ($uEq->id ?? 0),
-                        'name' => (string) ($uEq->name ?? $uEq->nombre ?? 'Usuario'),
-                        'rol_empresa' => (string) ($uEq->rol_empresa ?? $uEq->rol ?? 'usuario'),
-                    ];
+            $fila = $query->where(function ($q) use ($folio) {
+                $q->where('folio', $folio);
+                if (ctype_digit($folio)) {
+                    $q->orWhere('id', (int) $folio);
                 }
-            }
-        } catch (\Throwable $e) {
-        }
-foreach ($lista as &$ord) {
-            if (! is_array($ord)) {
-                continue;
-            }
-            if ((string) ($ord['folio'] ?? '') !== $folio && (string) ($ord['id'] ?? '') !== $folio) {
-                continue;
+            })->lockForUpdate()->first();
+
+            if (! $fila) {
+                return ['tipo' => 'error', 'mensaje' => "No se encontró la orden {$folio} para actualizar."];
             }
 
-            $encontrada = true;
+            $ord = $this->normalizarOrdenFila($fila);
+            $huboCambios = false;
+            $partesHistorial = [];
+
+            // 1. Actualización de responsable asignado (o asignación exclusiva)
             if ($request->exists('asignado_a_id') || $request->boolean('solo_asignacion')) {
                 $rawAsig = $request->input('asignado_a_id');
                 $nuevoAsigId = ($rawAsig !== null && $rawAsig !== '') ? (int) $rawAsig : null;
-                $asigActualId = (isset($ord['asignado_a_id']) && $ord['asignado_a_id'] !== '') ? (int) $ord['asignado_a_id'] : null;
+                $asigActualId = $ord['asignado_a_id'];
+
                 if ($nuevoAsigId !== $asigActualId || $request->boolean('solo_asignacion')) {
-                $ord['asignado_a_id'] = $nuevoAsigId;
-                $nomAsig = null;
-                $rolAsig = null;
-                if ($nuevoAsigId !== null) {
-                    foreach ($equipoTrabajo as $mEq) {
-                        if ((int) ($mEq['id'] ?? 0) === $nuevoAsigId) {
-                            $nomAsig = (string) ($mEq['name'] ?? '');
-                            $rolAsig = (string) ($mEq['rol_empresa'] ?? '');
-                            break;
+                    $nomAsig = null;
+                    $rolAsig = null;
+                    if ($nuevoAsigId !== null) {
+                        foreach ($equipoTrabajo as $mEq) {
+                            if ((int) ($mEq['id'] ?? 0) === $nuevoAsigId) {
+                                $nomAsig = (string) ($mEq['name'] ?? '');
+                                $rolAsig = (string) ($mEq['rol_empresa'] ?? '');
+                                break;
+                            }
                         }
                     }
-                }
-                $ord['asignado_a_nombre'] = $nomAsig;
-                $ord['asignado_a_rol'] = $rolAsig;
-                $ord['actualizado_en'] = $ahora;
-                if ($request->boolean('solo_asignacion')) {
-                    $ord['historial'] = is_array($ord['historial'] ?? null) ? $ord['historial'] : [];
-                    $ord['historial'][] = [
-                        'estado' => $ord['estado'] ?? 'Recepción',
-                        'nota' => 'Responsable asignado: ' . ($nomAsig ?: 'Sin asignar') . ' (' . ($usuario->name ?? 'Taller') . ')',
-                        'fecha' => $ahora,
-                    ];
-                    $payload = $esListaRaiz ? $lista : array_merge($decoded, ['ordenes' => $lista]);
-                    file_put_contents($archivoPrincipal, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
-                    return back()->with('status', 'Responsable actualizado: ' . ($nomAsig ?: 'Sin asignar') . '.');
-                }
+
+                    $ord['asignado_a_id'] = $nuevoAsigId;
+                    $ord['asignado_a_nombre'] = $nomAsig;
+                    $ord['asignado_a_rol'] = $rolAsig;
+                    $ord['actualizado_en'] = $ahora;
+
+                    if ($request->boolean('solo_asignacion')) {
+                        $ord['historial'][] = [
+                            'estado' => $ord['estado'] ?? 'Recepción',
+                            'nota' => 'Responsable asignado: ' . ($nomAsig ?: 'Sin asignar') . ' (' . ($usuario->name ?? 'Taller') . ')',
+                            'fecha' => $ahora,
+                        ];
+
+                        $payloadSoloAsig = array_intersect_key([
+                            'asignado_a_id' => $ord['asignado_a_id'],
+                            'asignado_a_nombre' => $ord['asignado_a_nombre'],
+                            'asignado_a_rol' => $ord['asignado_a_rol'],
+                            'actualizado_en' => $ord['actualizado_en'],
+                            'historial' => json_encode($ord['historial'], JSON_UNESCAPED_UNICODE),
+                            'updated_at' => now(),
+                        ], $columnasValidas);
+
+                        $conn->table($tablaOrdenes)->where('id', (int) $fila->id)->update($payloadSoloAsig);
+
+                        return ['tipo' => 'status', 'mensaje' => 'Responsable actualizado: ' . ($nomAsig ?: 'Sin asignar') . '.'];
+                    }
+
                     $huboCambios = true;
                 }
             }
+
+            // 2. Validación de transiciones de estado y reglas de cotización
             $estadoActual = (string) ($ord['estado'] ?? 'Recepción');
             $estadoActualNorm = mb_strtolower(trim($estadoActual));
             $estadoNuevo = trim((string) $datos['estado']);
             $estadoNuevoNorm = mb_strtolower($estadoNuevo);
 
-            // Inmutabilidad terminal: órdenes entregadas o canceladas no se modifican
             if (in_array($estadoActualNorm, ['entregado', 'entregada', 'cancelado', 'cancelada'], true)) {
-                $errorRegla = 'No se puede modificar una orden en estado final (' . $estadoActual . ').';
-                break;
+                return ['tipo' => 'error', 'mensaje' => 'No se puede modificar una orden en estado final (' . $estadoActual . ').'];
             }
 
             $diagnosticoNuevo = array_key_exists('diagnostico', $datos)
@@ -467,6 +646,8 @@ foreach ($lista as &$ord) {
             $esCancelada = str_contains($estadoNuevoNorm, 'cancel');
             $esReparacion = str_contains($estadoNuevoNorm, 'repar');
             $esEsperaAut = str_contains($estadoNuevoNorm, 'espera de autorizaci');
+            $esPruebas = str_contains($estadoNuevoNorm, 'prueba');
+            $esRecepcionODiag = str_contains($estadoActualNorm, 'recep') || str_contains($estadoActualNorm, 'diagn');
 
             $revActual = (string) ($ord['estado_revision_cotizacion'] ?? 'Sin solicitar');
             $revNueva = trim((string) ($datos['estado_revision_cotizacion'] ?? $revActual));
@@ -474,21 +655,17 @@ foreach ($lista as &$ord) {
             $obsRevNueva = trim((string) ($datos['observacion_revision_cotizacion'] ?? ($ord['observacion_revision_cotizacion'] ?? '')));
 
             if ($revNuevaNorm === 'rechazada' && $obsRevNueva === '') {
-                $errorRegla = 'Debes indicar la observación al rechazar la revisión de cotización.';
-                break;
+                return ['tipo' => 'error', 'mensaje' => 'Debes indicar la observación al rechazar la revisión de cotización.'];
             }
 
             if (in_array($revNuevaNorm, ['pendiente', 'aprobada'], true)) {
                 if ($diagnosticoNuevo === '' || mb_strtolower($diagnosticoNuevo) === 'pendiente de revisión técnica en taller.') {
-                    $errorRegla = 'Debes registrar el diagnóstico antes de enviar o aprobar la revisión de cotización.';
-                    break;
+                    return ['tipo' => 'error', 'mensaje' => 'Debes registrar el diagnóstico antes de enviar o aprobar la revisión de cotización.'];
                 }
                 if ($costoNuevo === null || $costoNuevo === '') {
-                    $errorRegla = 'Debes registrar el costo estimado antes de enviar o aprobar la revisión de cotización.';
-                    break;
+                    return ['tipo' => 'error', 'mensaje' => 'Debes registrar el costo estimado antes de enviar o aprobar la revisión de cotización.'];
                 }
             }
-
 
             $accionOrdenTxt = trim((string) ($datos['accion_orden'] ?? ''));
             $accionEquipoTxt = trim((string) ($datos['accion_equipo'] ?? ''));
@@ -496,8 +673,7 @@ foreach ($lista as &$ord) {
             $tieneTexto = ($accionOrdenTxt !== '' || $accionEquipoTxt !== '' || $notaTxt !== '');
 
             if ($esCancelada && ! $tieneTexto) {
-                $errorRegla = 'Debes indicar el motivo de la cancelación (en acción de orden, equipo o nota) antes de cancelar la orden.';
-                break;
+                return ['tipo' => 'error', 'mensaje' => 'Debes indicar el motivo de la cancelación (en acción de orden, equipo o nota) antes de cancelar la orden.'];
             }
 
             if (($esReparacion || $esListo || $esEntregado) && isset($ord['autorizacion'])) {
@@ -507,37 +683,35 @@ foreach ($lista as &$ord) {
                 }
                 $autNorm = mb_strtolower(trim((string) $ord['autorizacion']));
                 if (in_array($autNorm, ['rechazada', 'rechazado', 'pendiente'], true)) {
-                    $errorRegla = 'La orden requiere autorización vigente del cliente antes de pasar a "' . $estadoNuevo . '" (estado de autorización: ' . $ord['autorizacion'] . ').';
-                    break;
+                    return ['tipo' => 'error', 'mensaje' => 'La orden requiere autorización vigente del cliente antes de pasar a "' . $estadoNuevo . '" (estado de autorización: ' . $ord['autorizacion'] . ').'];
                 }
             }
 
             if ($esListo || $esEntregado) {
                 if ($diagnosticoNuevo === '' || mb_strtolower($diagnosticoNuevo) === 'pendiente de revisión técnica en taller.') {
-                    $errorRegla = 'Debes registrar un diagnóstico técnico antes de marcar la orden como "' . $estadoNuevo . '".';
-                    break;
+                    return ['tipo' => 'error', 'mensaje' => 'Debes registrar un diagnóstico técnico antes de marcar la orden como "' . $estadoNuevo . '".'];
                 }
                 if ($costoNuevo === null || $costoNuevo === '') {
-                    $errorRegla = 'Debes registrar el costo estimado/final antes de marcar la orden como "' . $estadoNuevo . '".';
-                    break;
+                    return ['tipo' => 'error', 'mensaje' => 'Debes registrar el costo estimado/final antes de marcar la orden como "' . $estadoNuevo . '".'];
                 }
             }
 
             if ($esEntregado) {
                 $estActualEsListo = str_contains($estadoActualNorm, 'listo') || str_contains($estadoActualNorm, 'lista');
                 if (! $estActualEsListo) {
-                    $errorRegla = 'Solo una orden en estado "Listo para entrega" puede marcarse como "' . $estadoNuevo . '".';
-                    break;
+                    return ['tipo' => 'error', 'mensaje' => 'Solo una orden en estado "Listo para entrega" puede marcarse como "' . $estadoNuevo . '".'];
                 }
             }
 
-
+            // 3. Servicios y artículos sugeridos para cotización
             $cambioEstado = $estadoActualNorm !== $estadoNuevoNorm;
             $cambioDiag = (string) ($ord['diagnostico'] ?? '') !== $diagnosticoNuevo;
             $cambioCosto = $this->costoCambio($ord['costo_estimado'] ?? null, $costoNuevo);
             $cambioRev = mb_strtolower($revActual) !== $revNuevaNorm || (string) ($ord['observacion_revision_cotizacion'] ?? '') !== $obsRevNueva;
+
             $sugeridosSel = array_values(array_unique(array_filter(array_map('trim', (array) ($datos['servicios_sugeridos'] ?? [])))));
             $sugeridosPrev = array_values(array_unique(array_filter(array_map('trim', (array) ($ord['servicios_sugeridos'] ?? [])))));
+
             $motivosRaw = is_array($datos['motivos_servicios_sugeridos'] ?? null) ? $datos['motivos_servicios_sugeridos'] : [];
             $motivosLimpios = [];
             foreach ($motivosRaw as $kSrv => $mTxt) {
@@ -548,6 +722,7 @@ foreach ($lista as &$ord) {
             }
             $motivosPrev = is_array($ord['motivos_servicios_sugeridos'] ?? null) ? $ord['motivos_servicios_sugeridos'] : [];
             $cambioSugeridos = ($sugeridosSel !== $sugeridosPrev) || ($motivosLimpios !== $motivosPrev);
+
             $articulosSelRaw = is_array($request->input('articulos_sugeridos')) ? $request->input('articulos_sugeridos') : [];
             $motivosArtRaw = is_array($request->input('motivos_articulos_sugeridos')) ? $request->input('motivos_articulos_sugeridos') : [];
             $articulosLimpios = [];
@@ -597,11 +772,10 @@ foreach ($lista as &$ord) {
                     if (preg_match('/\(\$([0-9]+(?:\.[0-9]{1,2})?)\)/', $srvLabel, $mPr)) {
                         $precioParse = (float) $mPr[1];
                     }
-                    $motivoSrv = $motivosLimpios[$srvLabel] ?? '';
                     $itemsCot[] = [
                         'servicio' => $srvLabel,
                         'precio' => $precioParse,
-                        'motivo' => $motivoSrv,
+                        'motivo' => $motivosLimpios[$srvLabel] ?? '',
                         'decision' => 'pendiente',
                     ];
                 }
@@ -614,103 +788,21 @@ foreach ($lista as &$ord) {
                     $resumenSrv[] = $mDet !== '' ? "{$srvLabel} [Motivo: {$mDet}]" : $srvLabel;
                 }
                 $partesHistorial[] = 'Servicios sugeridos: ' . (! empty($resumenSrv) ? implode(' | ', $resumenSrv) : 'ninguno');
-
                 $huboCambios = true;
             }
 
-            // Siempre que tenga servicios sugeridos y este en Recepcion o Diagnostico (sin elegir Cancelada/Listo/Entregado/En reparacion), pasa a En espera de autorización
-            $esRecepcionODiag = str_contains($estadoActualNorm, 'recep') || str_contains($estadoActualNorm, 'diagn');
-            if (! empty($sugeridosSel) && $esRecepcionODiag && ! $esCancelada && ! $esEntregado && ! $esListo && ! $esReparacion && ! $esPruebas) {
-                $estadoNuevo = 'En espera de autorización';
-                $estadoNuevoNorm = mb_strtolower($estadoNuevo);
-                $cambioEstado = ($estadoActualNorm !== $estadoNuevoNorm);
-                $ord['estado'] = $estadoNuevo;
-                $ord['autorizacion'] = 'Pendiente';
-                $esPruebas = str_contains($estadoNuevoNorm, 'prueba');
-            $esRecepcionODiagAuto = str_contains($estadoActualNorm, 'recep') || str_contains($estadoActualNorm, 'diagn');
-            $tieneCostoSugerido = ($costoNuevo !== null && $costoNuevo !== '' && (float) $costoNuevo > 0);
-            $disparaEsperaAut = $esRecepcionODiagAuto
-                && ! $esCancelada
-                && ! $esEntregado
-                && ! $esListo
-                && ! $esReparacion
-                && ! $esPruebas
-                && (! empty($sugeridosSel) || ($cambioCosto && $tieneCostoSugerido));
-
-            if ($disparaEsperaAut) {
-                if (! empty($sugeridosSel)) {
-                    $itemsTmp = [];
-                    foreach ($sugeridosSel as $sLbl) {
-                        $prTmp = 0.0;
-                        if (preg_match('/\($([0-9]+(?:\.[0-9]{1,2})?)\)/', $sLbl, $mTmp)) {
-                            $prTmp = (float) $mTmp[1];
-                        }
-                        $itemsTmp[] = [
-                            'servicio' => $sLbl,
-                            'precio' => $prTmp,
-                            'motivo' => $motivosLimpios[$sLbl] ?? '',
-                            'decision' => 'pendiente',
-                        ];
-                    }
-                    $ord['servicios_sugeridos'] = $sugeridosSel;
-                    $ord['motivos_servicios_sugeridos'] = $motivosLimpios;
-                    $ord['cotizacion_items'] = $itemsTmp;
-                } elseif (empty($ord['cotizacion_items']) && $tieneCostoSugerido) {
-                    $ord['cotizacion_items'] = [[
-                        'servicio' => 'Servicio técnico sugerido ($' . number_format((float) $costoNuevo, 2) . ')',
-                        'precio' => round((float) $costoNuevo, 2),
-                        'motivo' => $diagnosticoNuevo !== '' ? $diagnosticoNuevo : 'Cotización sugerida tras diagnóstico técnico',
-                        'decision' => 'pendiente',
-                    ]];
-                }
-
-                $estadoNuevo = 'En espera de autorización';
-                $estadoNuevoNorm = mb_strtolower($estadoNuevo);
-                $cambioEstado = ($estadoActualNorm !== $estadoNuevoNorm);
-                $ord['estado'] = $estadoNuevo;
-                $ord['autorizacion'] = 'Pendiente';
-                $ord['cotizacion_resumen'] = '';
-                $huboCambios = true;
+            if (! $cambioEstado && ! $cambioDiag && ! $cambioCosto && ! $cambioRev && ! $tieneTexto && ! $huboCambios) {
+                return ['tipo' => 'status', 'mensaje' => 'Sin cambios detectados en la orden ' . $folio . '.'];
             }
 
-            $esAvanceTecnico = $esReparacion || str_contains($estadoNuevoNorm, 'prueba') || $esListo || $esEntregado;
-            if ($esAvanceTecnico && ! empty($ord['cotizacion_opciones_inventario']) && is_array($ord['cotizacion_opciones_inventario'])) {
-                require_once __DIR__ . '/../services/CotizacionReservaInventarioTallerService.php';
-                $srvRes = new \Giros\ReparacionComputadoras\Services\CotizacionReservaInventarioTallerService();
-                $resConsumo = $srvRes->consumirOpcionElegidaAlAvanzarOrden(
-                    (string) ($ord['folio'] ?? $folio),
-                    $ord['cotizacion_opciones_inventario'],
-                    $usuario,
-                    $empresaId
-                );
-                $ord['cotizacion_opciones_inventario'] = $resConsumo['opciones'];
-                if (! empty($resConsumo['consumidos'])) {
-                    $ord['partes_consumidas'] = array_merge(
-                        is_array($ord['partes_consumidas'] ?? null) ? $ord['partes_consumidas'] : [],
-                        $resConsumo['consumidos']
-                    );
-                    $partesHistorial[] = 'Refacciones consumidas: ' . implode(', ', array_map(
-                        fn ($c) => ($c['producto_nombre'] ?? 'Refacción') . ' x' . ($c['cantidad'] ?? '1'),
-                        $resConsumo['consumidos']
-                    ));
-                }
-            }
-
-            if ($cambioEstado) {
-                $ord['estado'] = $estadoNuevo;
-                $huboCambios = true;
-            }
-            }
-
-            if (! $cambioEstado && ! $cambioDiag && ! $cambioCosto && ! $cambioRev && ! $tieneTexto) {
-                return back()->with('status', 'Sin cambios detectados en la orden ' . $folio . '.');
-            }
-
+            // 4. Aplicación de revisión de cotización, espera de autorización y consumo de inventario
             if ($cambioRev) {
                 $ord['estado_revision_cotizacion'] = $revNueva;
                 $ord['observacion_revision_cotizacion'] = $obsRevNueva;
                 if ($revNuevaNorm === 'aprobada' && ! $cambioEstado && ! $esEntregado && ! $esCancelada) {
-                    $ord['estado'] = 'En espera de autorización';
+                    $estadoNuevo = 'En espera de autorización';
+                    $estadoNuevoNorm = mb_strtolower($estadoNuevo);
+                    $ord['estado'] = $estadoNuevo;
                     $ord['autorizacion'] = 'Pendiente';
                     $cambioEstado = true;
                 }
@@ -722,10 +814,8 @@ foreach ($lista as &$ord) {
                 $huboCambios = true;
             }
 
-            $esPruebas = str_contains($estadoNuevoNorm, 'prueba');
-            $esRecepcionODiagAuto = str_contains($estadoActualNorm, 'recep') || str_contains($estadoActualNorm, 'diagn');
             $tieneCostoSugerido = ($costoNuevo !== null && $costoNuevo !== '' && (float) $costoNuevo > 0);
-            $disparaEsperaAut = $esRecepcionODiagAuto
+            $disparaEsperaAut = $esRecepcionODiag
                 && ! $esCancelada
                 && ! $esEntregado
                 && ! $esListo
@@ -769,7 +859,7 @@ foreach ($lista as &$ord) {
                 $huboCambios = true;
             }
 
-            $esAvanceTecnico = $esReparacion || str_contains($estadoNuevoNorm, 'prueba') || $esListo || $esEntregado;
+            $esAvanceTecnico = $esReparacion || $esPruebas || $esListo || $esEntregado;
             if ($esAvanceTecnico && ! empty($ord['cotizacion_opciones_inventario']) && is_array($ord['cotizacion_opciones_inventario'])) {
                 require_once __DIR__ . '/../services/CotizacionReservaInventarioTallerService.php';
                 $srvRes = new \Giros\ReparacionComputadoras\Services\CotizacionReservaInventarioTallerService();
@@ -812,15 +902,10 @@ foreach ($lista as &$ord) {
                 $huboCambios = true;
             }
 
-                        $accionOrdenTxt = trim((string) ($datos['accion_orden'] ?? ''));
-            $accionEquipoTxt = trim((string) ($datos['accion_equipo'] ?? ''));
-            $notaTxt = trim((string) ($datos['nota'] ?? ''));
-            $tieneTexto = ($accionOrdenTxt !== '' || $accionEquipoTxt !== '' || $notaTxt !== '');
-
+            // 5. Registro en bitácoras de orden y equipo e historial general
             $responsable = (string) ($usuario->name ?? $usuario->rol_empresa ?? 'Usuario');
 
             if ($accionOrdenTxt !== '') {
-                $ord['bitacora_orden'] = is_array($ord['bitacora_orden'] ?? null) ? $ord['bitacora_orden'] : [];
                 $ord['bitacora_orden'][] = [
                     'detalle' => $accionOrdenTxt,
                     'estado' => $ord['estado'],
@@ -831,7 +916,6 @@ foreach ($lista as &$ord) {
             }
 
             if ($accionEquipoTxt !== '') {
-                $ord['bitacora_equipo'] = is_array($ord['bitacora_equipo'] ?? null) ? $ord['bitacora_equipo'] : [];
                 $ord['bitacora_equipo'][] = [
                     'detalle' => $accionEquipoTxt,
                     'estado' => $ord['estado'],
@@ -839,30 +923,6 @@ foreach ($lista as &$ord) {
                     'fecha' => $ahora,
                 ];
                 $huboCambios = true;
-            }
-
-            $partesHistorial = [];
-            $esAvanceTecnico = $esReparacion || str_contains($estadoNuevoNorm, 'prueba') || $esListo || $esEntregado;
-            if ($esAvanceTecnico && ! empty($ord['cotizacion_opciones_inventario']) && is_array($ord['cotizacion_opciones_inventario'])) {
-                require_once __DIR__ . '/../services/CotizacionReservaInventarioTallerService.php';
-                $srvRes = new \Giros\ReparacionComputadoras\Services\CotizacionReservaInventarioTallerService();
-                $resConsumo = $srvRes->consumirOpcionElegidaAlAvanzarOrden(
-                    (string) ($ord['folio'] ?? $folio),
-                    $ord['cotizacion_opciones_inventario'],
-                    $usuario,
-                    $empresaId
-                );
-                $ord['cotizacion_opciones_inventario'] = $resConsumo['opciones'];
-                if (! empty($resConsumo['consumidos'])) {
-                    $ord['partes_consumidas'] = array_merge(
-                        is_array($ord['partes_consumidas'] ?? null) ? $ord['partes_consumidas'] : [],
-                        $resConsumo['consumidos']
-                    );
-                    $partesHistorial[] = 'Refacciones consumidas: ' . implode(', ', array_map(
-                        fn ($c) => ($c['producto_nombre'] ?? 'Refacción') . ' x' . ($c['cantidad'] ?? '1'),
-                        $resConsumo['consumidos']
-                    ));
-                }
             }
 
             if ($cambioEstado) {
@@ -889,37 +949,79 @@ foreach ($lista as &$ord) {
                 : 'Seguimiento registrado por ' . $responsable . '.';
 
             $ord['actualizado_en'] = $ahora;
-            $ord['historial'] = is_array($ord['historial'] ?? null) ? $ord['historial'] : [];
             $ord['historial'][] = [
                 'estado' => $ord['estado'],
                 'nota' => $notaFinal,
                 'fecha' => $ahora,
             ];
-            $huboCambios = true;
 
-            break;
+            $camposGuardar = [
+                'estado' => $ord['estado'],
+                'asignado_a_id' => $ord['asignado_a_id'],
+                'asignado_a_nombre' => $ord['asignado_a_nombre'],
+                'asignado_a_rol' => $ord['asignado_a_rol'],
+                'diagnostico' => $ord['diagnostico'],
+                'costo_estimado' => $ord['costo_estimado'],
+                'costo_final' => $ord['costo_final'],
+                'fecha_entrega' => $ord['fecha_entrega'],
+                'estado_revision_cotizacion' => $ord['estado_revision_cotizacion'],
+                'observacion_revision_cotizacion' => $ord['observacion_revision_cotizacion'],
+                'autorizacion' => $ord['autorizacion'],
+                'cotizacion_resumen' => $ord['cotizacion_resumen'],
+                'servicios_sugeridos' => json_encode($ord['servicios_sugeridos'], JSON_UNESCAPED_UNICODE),
+                'motivos_servicios_sugeridos' => json_encode($ord['motivos_servicios_sugeridos'], JSON_UNESCAPED_UNICODE),
+                'cotizacion_items' => json_encode($ord['cotizacion_items'], JSON_UNESCAPED_UNICODE),
+                'articulos_sugeridos' => json_encode($ord['articulos_sugeridos'], JSON_UNESCAPED_UNICODE),
+                'cotizacion_opciones_inventario' => json_encode($ord['cotizacion_opciones_inventario'], JSON_UNESCAPED_UNICODE),
+                'partes_consumidas' => json_encode($ord['partes_consumidas'], JSON_UNESCAPED_UNICODE),
+                'bitacora_orden' => json_encode($ord['bitacora_orden'], JSON_UNESCAPED_UNICODE),
+                'bitacora_equipo' => json_encode($ord['bitacora_equipo'], JSON_UNESCAPED_UNICODE),
+                'historial' => json_encode($ord['historial'], JSON_UNESCAPED_UNICODE),
+                'actualizado_en' => $ord['actualizado_en'],
+                'updated_at' => now(),
+            ];
+
+            if ($huboCambios) {
+                $payloadUpdate = array_intersect_key($camposGuardar, $columnasValidas);
+                $conn->table($tablaOrdenes)->where('id', (int) $fila->id)->update($payloadUpdate);
+            }
+
+            return ['tipo' => 'status', 'mensaje' => "Seguimiento guardado para la orden {$folio}."];
+        });
+
+        if (($resultado['tipo'] ?? 'status') === 'error') {
+            return back()->with('error', $resultado['mensaje']);
         }
-        unset($ord);
 
-        if (! $encontrada) {
-            return back()->with('error', "No se encontró la orden {$folio} para actualizar.");
+        return back()->with('status', $resultado['mensaje']);
+    }
+    private function obtenerSucursalesOrdenes(int $empresaId): array
+    {
+        $baseConfig = config('database.connections.' . config('database.default'));
+        $baseConfig['database'] = 'erp_reparacion_computadoras';
+        config(['database.connections.taller_ord_suc_tmp' => $baseConfig]);
+
+        try {
+            $sc = \Illuminate\Support\Facades\Schema::connection('taller_ord_suc_tmp');
+            if ($sc->hasTable('sucursales_taller')) {
+                $db = \Illuminate\Support\Facades\DB::connection('taller_ord_suc_tmp');
+                $q = $db->table('sucursales_taller');
+                if ($sc->hasColumn('sucursales_taller', 'empresa_id') && $empresaId > 0) {
+                    $q->where('empresa_id', $empresaId);
+                }
+                if ($sc->hasColumn('sucursales_taller', 'activa')) {
+                    $q->where('activa', 1);
+                }
+                return $q->orderByDesc('es_matriz')->orderBy('id')->get()->map(fn($r) => [
+                    'id' => (int) $r->id,
+                    'nombre' => (string) ($r->nombre ?? ('Sucursal #' . $r->id)),
+                    'codigo' => (string) ($r->codigo ?? ''),
+                ])->all();
+            }
+        } catch (\Throwable $e) {
+            // Ignorar si no existe tabla
         }
 
-        if ($errorRegla !== null) {
-            return back()->with('error', $errorRegla);
-        }
-
-        if ($huboCambios) {
-            $payloadGuardar = $esListaRaiz
-                ? array_values($lista)
-                : array_merge($decoded, ['ordenes' => array_values($lista)]);
-
-            file_put_contents(
-                $archivoPrincipal,
-                json_encode($payloadGuardar, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)
-            );
-        }
-
-        return back()->with('status', "Seguimiento guardado para la orden {$folio}.");
+        return [];
     }
 }

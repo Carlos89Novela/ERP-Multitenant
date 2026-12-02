@@ -1,5 +1,15 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador de Consola de Plataforma — ERP Multitenant
+ * ============================================================================
+ * Gestiona la administración central de la plataforma: métricas globales,
+ * monitoreo de instancias/servicios, alta y control de empresas/sucursales,
+ * bolsa mayorista y asignación de timbres, facturación de clientes y
+ * configuración visual o de operadores de plataforma.
+ */
+
 namespace App\Http\Controllers\Plataforma;
 
 use App\Http\Controllers\Controller;
@@ -7,11 +17,11 @@ use App\Models\AsignacionTimbres;
 use App\Models\BolsaTimbresLote;
 use App\Models\Empresa;
 use App\Models\FacturaCliente;
-use Carbon\Carbon;
 use App\Models\MonitoreoServicioEmpresa;
 use App\Models\Sucursal;
 use App\Models\TemplateConfiguracion;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +32,14 @@ use Illuminate\View\View;
 
 class PlataformaController extends Controller
 {
+    // ------------------------------------------------------------------------
+    // Helpers internos de plantilla y métricas globales
+    // ------------------------------------------------------------------------
+
+    /**
+     * Obtiene la plantilla visual activa de ámbito `plataforma` o inicializa
+     * una instancia con los valores predeterminados del sistema.
+     */
     private function obtenerTemplatePlataforma(): TemplateConfiguracion
     {
         return TemplateConfiguracion::query()
@@ -32,6 +50,10 @@ class PlataformaController extends Controller
             ?? new TemplateConfiguracion(TemplateConfiguracion::defaultsPlataforma());
     }
 
+    /**
+     * Calcula los indicadores resumidos de empresas, disponibilidad de timbres
+     * en bolsa mayorista, saldo asignado a empresas y alertas de umbral bajo.
+     */
     private function resumenGlobal(): array
     {
         $empresas = Empresa::query()->get(['id', 'activa', 'saldo_timbres', 'umbral_alerta_timbres']);
@@ -46,11 +68,21 @@ class PlataformaController extends Controller
         ];
     }
 
+    // ------------------------------------------------------------------------
+    // Vistas principales de la consola de plataforma
+    // ------------------------------------------------------------------------
+
+    /**
+     * Redirige la entrada principal de plataforma hacia la vista de monitoreo.
+     */
     public function index(): RedirectResponse
     {
         return redirect()->route('plataforma.monitoreo');
     }
 
+    /**
+     * Renderiza la vista de facturación de clientes, licencias y plazos de renta.
+     */
     public function facturacion(): View
     {
         $empresas = Empresa::query()
@@ -72,6 +104,10 @@ class PlataformaController extends Controller
         ]);
     }
 
+    /**
+     * Renderiza el tablero de monitoreo del estado de servicio, latencia y
+     * páginas habilitadas por empresa.
+     */
     public function monitoreo(): View
     {
         $empresas = Empresa::query()
@@ -89,6 +125,9 @@ class PlataformaController extends Controller
         ]);
     }
 
+    /**
+     * Renderiza el listado y formulario de gestión de empresas registradas.
+     */
     public function empresas(): View
     {
         $empresas = Empresa::query()
@@ -106,6 +145,9 @@ class PlataformaController extends Controller
         ]);
     }
 
+    /**
+     * Renderiza la vista de administración de lotes mayoristas y asignación de timbres.
+     */
     public function timbres(): View
     {
         $empresas = Empresa::query()
@@ -131,6 +173,9 @@ class PlataformaController extends Controller
         ]);
     }
 
+    /**
+     * Renderiza la configuración de apariencia de plataforma y alta de operadores.
+     */
     public function apariencia(): View
     {
         return view('plataforma.apariencia', [
@@ -140,6 +185,13 @@ class PlataformaController extends Controller
         ]);
     }
 
+    // ------------------------------------------------------------------------
+    // Apariencia de plataforma y administración de operadores
+    // ------------------------------------------------------------------------
+
+    /**
+     * Guarda o actualiza la configuración visual de la consola de plataforma.
+     */
     public function guardarTemplatePlataforma(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -187,6 +239,53 @@ class PlataformaController extends Controller
             ->with('status', 'Template de tu Consola de Plataforma actualizado en BD.');
     }
 
+    /**
+     * Registra un nuevo operador de plataforma; si no existe ninguno previo,
+     * marca la primera cuenta creada como operadora principal.
+     */
+    public function registrarOperador(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'email' => ['required', 'email', 'max:160', 'unique:users,email'],
+            'password' => ['required', 'string', 'min:8', 'max:120'],
+        ]);
+
+        // Marcar como principal solo si no existen operadores previos en el sistema
+        $esPrimero = ! User::query()->where('es_operador_principal', true)->exists()
+            && ! User::query()->where('es_operador_plataforma', true)->exists();
+
+        User::query()->create([
+            'name' => trim($data['name']),
+            'email' => strtolower(trim($data['email'])),
+            'password' => Hash::make($data['password']),
+            'empresa_id' => null,
+            'role' => 'operador_plataforma',
+            'es_propietario' => false,
+            'puede_autogestionar_template' => false,
+            'es_operador_plataforma' => true,
+            'es_operador_principal' => $esPrimero,
+        ]);
+
+        return redirect()
+            ->route('plataforma.apariencia')
+            ->with(
+                'status',
+                $esPrimero
+                    ? 'Cuenta PRINCIPAL e inmutable de Operador de Plataforma creada con acceso total.'
+                    : 'Cuenta secundaria de Operador de Plataforma creada correctamente.'
+            );
+    }
+
+    // ------------------------------------------------------------------------
+    // Gestión de empresas, sucursales y monitoreo de servicio
+    // ------------------------------------------------------------------------
+
+    /**
+     * Registra una nueva empresa con slug único, giro bloqueado, licencia
+     * inicial, sucursal MATRIZ, registro de monitoreo y propietario opcional
+     * dentro de una transacción de base de datos.
+     */
     public function registrarEmpresa(Request $request): RedirectResponse
     {
         $girosKeys = implode(',', array_keys(Empresa::GIROS_DISPONIBLES));
@@ -209,6 +308,7 @@ class PlataformaController extends Controller
         ]);
 
         DB::transaction(function () use ($data): void {
+            // Generar un slug único aunque existan empresas con nombres similares
             $slugBase = Str::slug($data['nombre']);
             $slug = $slugBase;
             $contador = 2;
@@ -217,6 +317,7 @@ class PlataformaController extends Controller
                 $contador++;
             }
 
+            // Filtrar solo las páginas válidas para el giro comercial seleccionado
             $permitidasGiro = array_keys(Empresa::paginasPermitidasParaGiro($data['giro_comercial']));
             $paginas = array_values(array_intersect(
                 $data['paginas_habilitadas'] ?? ['dashboard'],
@@ -281,6 +382,10 @@ class PlataformaController extends Controller
             ->with('status', 'Empresa registrada con giro bloqueado y monitor de servicio inicializado.');
     }
 
+    /**
+     * Actualiza el estado activo/suspendido y las páginas habilitadas de una
+     * empresa, sincronizando el estado del registro de monitoreo.
+     */
     public function actualizarEstadoEmpresa(Request $request, Empresa $empresa): RedirectResponse
     {
         $data = $request->validate([
@@ -321,6 +426,48 @@ class PlataformaController extends Controller
         return back()->with('status', "Servicio y páginas actualizados para {$empresa->nombre}.");
     }
 
+    /**
+     * Ejecuta una verificación de estado/latido de servicio para la empresa y
+     * actualiza su registro en `monitoreo_servicio_empresas`.
+     */
+    public function pingMonitoreo(Empresa $empresa): RedirectResponse
+    {
+        $inicio = microtime(true);
+        $paginas = is_array($empresa->paginas_habilitadas) ? $empresa->paginas_habilitadas : [];
+        $latenciaMs = max(5, (int) round((microtime(true) - $inicio) * 1000) + 12);
+
+        $estadoTimbres = $empresa->saldo_timbres <= 0
+            ? 'agotado'
+            : ($empresa->saldo_timbres <= $empresa->umbral_alerta_timbres ? 'bajo' : 'ok');
+
+        MonitoreoServicioEmpresa::query()->updateOrCreate(
+            ['empresa_id' => $empresa->id],
+            [
+                'estado_pagina' => $empresa->activa ? 'activo' : 'inactivo',
+                'estado_timbres' => $estadoTimbres,
+                'timbres_reportados' => $empresa->saldo_timbres,
+                'latencia_ms' => $latenciaMs,
+                'paginas_activas_count' => count($paginas),
+                'ultimo_latido_at' => now(),
+                'ultimo_evento_servicio' => $empresa->activa
+                    ? "Healthcheck OK ({$latenciaMs} ms) — Sin inspección de datos privados"
+                    : 'Instancia inactiva/suspendida',
+            ]
+        );
+
+        return redirect()
+            ->route('plataforma.monitoreo')
+            ->with('status', "Ping de servicio registrado para {$empresa->nombre}.");
+    }
+
+    // ------------------------------------------------------------------------
+    // Bolsa mayorista de timbres, comprobantes y asignación a empresas
+    // ------------------------------------------------------------------------
+
+    /**
+     * Registra un lote mayorista de timbres y resguarda sus comprobantes XML/PDF
+     * en el disco privado `local`.
+     */
     public function comprarLoteTimbres(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -370,6 +517,9 @@ class PlataformaController extends Controller
             ->with('status', 'Lote de timbres mayorista contabilizado y comprobantes guardados.');
     }
 
+    /**
+     * Descarga el comprobante XML o PDF almacenado para un lote de timbres.
+     */
     public function descargarComprobanteLote(BolsaTimbresLote $lote, string $tipo)
     {
         $path = match ($tipo) {
@@ -388,6 +538,10 @@ class PlataformaController extends Controller
         return Storage::disk('local')->download($path, $nombreDescarga);
     }
 
+    /**
+     * Transfiere timbres desde un lote disponible hacia el saldo de una empresa
+     * con bloqueo pesimista (`lockForUpdate`) y registro de auditoría.
+     */
     public function asignarTimbresEmpresa(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -398,6 +552,7 @@ class PlataformaController extends Controller
         ]);
 
         DB::transaction(function () use ($data, $request): void {
+            // Bloquear lote y empresa para evitar condiciones de carrera en saldos
             $lote = BolsaTimbresLote::query()->lockForUpdate()->findOrFail((int) $data['lote_id']);
             $empresa = Empresa::query()->lockForUpdate()->findOrFail((int) $data['empresa_id']);
             $cantidad = (int) $data['cantidad'];
@@ -440,69 +595,14 @@ class PlataformaController extends Controller
             ->with('status', 'Timbres descontados de tu bolsa mayorista y asignados a la empresa.');
     }
 
-    public function pingMonitoreo(Empresa $empresa): RedirectResponse
-    {
-        $inicio = microtime(true);
-        $paginas = is_array($empresa->paginas_habilitadas) ? $empresa->paginas_habilitadas : [];
-        $latenciaMs = max(5, (int) round((microtime(true) - $inicio) * 1000) + 12);
+    // ------------------------------------------------------------------------
+    // Facturación a clientes y aplicación de licencias / timbres
+    // ------------------------------------------------------------------------
 
-        $estadoTimbres = $empresa->saldo_timbres <= 0
-            ? 'agotado'
-            : ($empresa->saldo_timbres <= $empresa->umbral_alerta_timbres ? 'bajo' : 'ok');
-
-        MonitoreoServicioEmpresa::query()->updateOrCreate(
-            ['empresa_id' => $empresa->id],
-            [
-                'estado_pagina' => $empresa->activa ? 'activo' : 'inactivo',
-                'estado_timbres' => $estadoTimbres,
-                'timbres_reportados' => $empresa->saldo_timbres,
-                'latencia_ms' => $latenciaMs,
-                'paginas_activas_count' => count($paginas),
-                'ultimo_latido_at' => now(),
-                'ultimo_evento_servicio' => $empresa->activa
-                    ? "Healthcheck OK ({$latenciaMs} ms) — Sin inspección de datos privados"
-                    : 'Instancia inactiva/suspendida',
-            ]
-        );
-
-        return redirect()
-            ->route('plataforma.monitoreo')
-            ->with('status', "Ping de servicio registrado para {$empresa->nombre}.");
-    }
-
-    public function registrarOperador(Request $request): RedirectResponse
-    {
-        $data = $request->validate([
-            'name' => ['required', 'string', 'max:120'],
-            'email' => ['required', 'email', 'max:160', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:8', 'max:120'],
-        ]);
-
-        $esPrimero = ! User::query()->where('es_operador_principal', true)->exists()
-            && ! User::query()->where('es_operador_plataforma', true)->exists();
-
-        User::query()->create([
-            'name' => trim($data['name']),
-            'email' => strtolower(trim($data['email'])),
-            'password' => Hash::make($data['password']),
-            'empresa_id' => null,
-            'role' => 'operador_plataforma',
-            'es_propietario' => false,
-            'puede_autogestionar_template' => false,
-            'es_operador_plataforma' => true,
-            'es_operador_principal' => $esPrimero,
-        ]);
-
-        return redirect()
-            ->route('plataforma.apariencia')
-            ->with(
-                'status',
-                $esPrimero
-                    ? 'Cuenta PRINCIPAL e inmutable de Operador de Plataforma creada con acceso total.'
-                    : 'Cuenta secundaria de Operador de Plataforma creada correctamente.'
-            );
-    }
-
+    /**
+     * Registra una factura para una empresa cliente y, si nace como `pagada`,
+     * aplica de inmediato la vigencia de licencia y/o los timbres incluidos.
+     */
     public function crearFacturaCliente(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -553,6 +653,10 @@ class PlataformaController extends Controller
             ->with('status', 'Factura registrada correctamente.');
     }
 
+    /**
+     * Marca una factura pendiente como pagada y ejecuta la actualización de
+     * licencia y saldo de timbres de la empresa.
+     */
     public function marcarFacturaPagada(FacturaCliente $factura): RedirectResponse
     {
         if ($factura->estatus === 'pagada') {
@@ -573,6 +677,11 @@ class PlataformaController extends Controller
             ->with('status', "Factura {$factura->folio} marcada como pagada y vigencia/timbres actualizados.");
     }
 
+    /**
+     * Reactiva la empresa, extiende la fecha de vencimiento de licencia a partir
+     * de la fecha vigente futura o de hoy (cuando el concepto incluye renta),
+     * suma timbres incluidos y actualiza el monitor de servicio.
+     */
     private function aplicarPagoFactura(FacturaCliente $factura): void
     {
         $empresa = Empresa::query()->lockForUpdate()->findOrFail($factura->empresa_id);
@@ -582,9 +691,11 @@ class PlataformaController extends Controller
         ];
 
         if ($factura->concepto_tipo !== 'paquete_timbres' && $factura->plazo_meses) {
+            // Extender desde la vigencia futura actual si aún no vence; de lo contrario desde hoy
             $baseFecha = ($empresa->fecha_vencimiento_licencia && Carbon::parse($empresa->fecha_vencimiento_licencia)->isFuture())
                 ? Carbon::parse($empresa->fecha_vencimiento_licencia)
                 : Carbon::today();
+
             $updates['plazo_meses'] = (int) $factura->plazo_meses;
             $updates['fecha_vencimiento_licencia'] = $baseFecha->addMonthsNoOverflow((int) $factura->plazo_meses)->toDateString();
         }

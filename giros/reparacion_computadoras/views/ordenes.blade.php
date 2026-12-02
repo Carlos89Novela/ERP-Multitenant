@@ -69,7 +69,20 @@
                 </select>
             </div>
             <div class="flex items-end gap-2">
-                <button type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg" style="background-color: var(--taller-primary); color: #fff;">
+                @if(!empty($esPropietario) && !empty($sucursales))
+    <div>
+        <label class="block text-xs mb-1" style="color: var(--taller-muted);">Sucursal</label>
+        <select name="sucursal_id" class="px-3 py-2 rounded-lg text-sm" style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.25); color: #e2e8f0;">
+            <option value="">Todas las sucursales</option>
+            @foreach($sucursales as $suc)
+                <option value="{{ $suc['id'] }}" {{ (string)($filtroSucursal ?? '') === (string)$suc['id'] ? 'selected' : '' }}>
+                    {{ $suc['nombre'] }}
+                </option>
+            @endforeach
+        </select>
+    </div>
+@endif
+<button type="submit" class="px-4 py-2 text-xs font-semibold rounded-lg" style="background-color: var(--taller-primary); color: #fff;">
                     Filtrar
                 </button>
                 <a href="{{ route('taller.computadoras.ordenes') }}" class="px-4 py-2 text-xs font-medium taller-surface">
@@ -124,7 +137,7 @@
                                 </div>
                                 <h2 class="text-base font-bold pt-1">{{ $orden['equipo'] }}</h2>
                                 <p class="text-xs" style="color: var(--taller-muted);">
-                                    Cliente: <strong style="color: var(--taller-text);">{{ $orden['cliente_nombre'] }}</strong>
+                                    Cliente: <strong style="color: var(--taller-text);">{{ $orden['cliente_nombre'] }}</strong> <span class="text-xs px-2 py-0.5 rounded" style="background: rgba(56, 189, 248, 0.14); color: #7dd3fc;">Sucursal: {{ $orden['sucursal_nombre'] ?? 'Sucursal Matriz' }}</span>
                                     @if(!empty($orden['falla'])) · {{ $orden['falla'] }} @endif
                                     · Actualizado: {{ $orden['actualizado_en'] }}
                                 </p>
@@ -170,7 +183,17 @@
                                 <input type="hidden" name="solo_asignacion" value="1">
                                 <select name="asignado_a_id" class="px-3 py-1.5 taller-input text-xs min-w-[230px]">
                                     <option value="">Sin asignar</option>
-                                    @foreach(($equipoTrabajo ?? []) as $miembro)
+                                    @php
+                                        $sucOrdActual = $orden['sucursal_id'] ?? null;
+                                        $personalMismaSucursal = array_values(array_filter(($equipoTrabajo ?? []), function ($m) use ($sucOrdActual) {
+                                            $sucM = $m['sucursal_id'] ?? null;
+                                            if ($sucOrdActual === null) {
+                                                return true;
+                                            }
+                                            return $sucM !== null && (int) $sucM === (int) $sucOrdActual;
+                                        }));
+                                    @endphp
+                                    @foreach($personalMismaSucursal as $miembro)
                                         <option value="{{ $miembro['id'] }}" {{ (int) $asigListaActual === (int) $miembro['id'] ? 'selected' : '' }}>
                                             {{ $miembro['name'] }} ({{ strtoupper($miembro['rol_empresa']) }})
                                         </option>

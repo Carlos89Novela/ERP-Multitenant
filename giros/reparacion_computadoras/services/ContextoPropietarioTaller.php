@@ -1,5 +1,20 @@
 <?php
 
+/**
+ * ============================================================================
+ * Contexto Multitenant y Conexión Dinámica del Taller
+ * (ContextoPropietarioTaller) — ERP Multitenant
+ * ============================================================================
+ * Resuelve y protege el contexto de base de datos y autorización de roles
+ * para el giro de reparación de computadoras:
+ * - Selección y validación segura de base de datos activa (`establecerBaseDatos`
+ *   y `resolverNombreBaseDatos`) con respaldo a `erp_reparacion_computadoras`.
+ * - Verificación de permisos de acceso (`validarPropietario` y
+ *   `validarOperadorInventario`).
+ * - Configuración dinámica y purga de la conexión `taller_rep_db`
+ *   (`conexion`).
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Giros\ReparacionComputadoras\Models\UsuarioTaller;
@@ -10,9 +25,17 @@ use InvalidArgumentException;
 
 class ContextoPropietarioTaller
 {
+    // ------------------------------------------------------------------------
+    // Constante de respaldo y estado estático de base de datos
+    // ------------------------------------------------------------------------
+
     private const BASE_RESPALDO = 'erp_reparacion_computadoras';
 
     private static ?string $baseDatosActiva = null;
+
+    // ------------------------------------------------------------------------
+    // Resolución y configuración del nombre de base de datos
+    // ------------------------------------------------------------------------
 
     /**
      * Define explícitamente el nombre de base de datos para la empresa activa
@@ -28,6 +51,7 @@ class ContextoPropietarioTaller
             return;
         }
 
+        // Validar formato alfanumérico/guion bajo para prevenir inyección en nombre de BD
         $limpia = trim($nombreBaseDatos);
         if (! preg_match('/^[A-Za-z0-9_]+$/', $limpia)) {
             throw new InvalidArgumentException('El nombre de la base de datos contiene caracteres no permitidos.');
@@ -56,6 +80,10 @@ class ContextoPropietarioTaller
         return self::BASE_RESPALDO;
     }
 
+    // ------------------------------------------------------------------------
+    // Validación de sesión, roles y permisos operativos
+    // ------------------------------------------------------------------------
+
     /**
      * Valida que el usuario actual tenga rol de propietario en el giro
      * y asegura la conexión hacia la base de datos resuelta.
@@ -75,7 +103,6 @@ class ContextoPropietarioTaller
 
         return $usuario;
     }
-
 
     /**
      * Valida que el usuario tenga rol propietario, gerente o subgerente
@@ -99,6 +126,14 @@ class ContextoPropietarioTaller
         return $usuario;
     }
 
+    // ------------------------------------------------------------------------
+    // Instanciación y purga de la conexión `taller_rep_db`
+    // ------------------------------------------------------------------------
+
+    /**
+     * Actualiza la configuración de `taller_rep_db` con la base de datos
+     * resuelta, purga conexiones previas y retorna la instancia activa.
+     */
     public static function conexion(): Connection
     {
         $nombreBd = self::resolverNombreBaseDatos();

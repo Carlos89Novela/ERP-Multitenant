@@ -1,5 +1,15 @@
 <?php
 
+/**
+ * ============================================================================
+ * Modelo Empresa — ERP Multitenant
+ * ============================================================================
+ * Representa una organización/tenant registrada en la plataforma, controlando
+ * su giro comercial, vigencia y periodo de gracia de licencia, saldo de
+ * timbres, módulos/páginas habilitadas y relaciones con sucursales,
+ * monitoreo, asignaciones de timbres y facturación.
+ */
+
 namespace App\Models;
 
 use Carbon\Carbon;
@@ -9,8 +19,22 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Empresa extends Model
 {
+    // ------------------------------------------------------------------------
+    // Configuración de tabla, asignación masiva y casts
+    // ------------------------------------------------------------------------
+
+    /**
+     * Tabla asociada al modelo en la base de datos.
+     *
+     * @var string
+     */
     protected $table = 'empresas';
 
+    /**
+     * Atributos permitidos para asignación masiva.
+     *
+     * @var list<string>
+     */
     protected $fillable = [
         'nombre',
         'slug',
@@ -28,6 +52,11 @@ class Empresa extends Model
         'paginas_habilitadas',
     ];
 
+    /**
+     * Conversión de tipos de atributos de la empresa.
+     *
+     * @return array<string, string>
+     */
     protected $casts = [
         'giro_bloqueado' => 'boolean',
         'plazo_meses' => 'integer',
@@ -40,6 +69,15 @@ class Empresa extends Model
         'paginas_habilitadas' => 'array',
     ];
 
+    // ------------------------------------------------------------------------
+    // Catálogos y constantes de negocio (plazos, giros y páginas)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Plazos de renta disponibles para licenciamiento y facturación.
+     *
+     * @var array<int, string>
+     */
     public const PLAZOS_RENTA_MESES = [
         1 => '1 Mes',
         3 => '3 Meses',
@@ -48,6 +86,11 @@ class Empresa extends Model
         12 => '12 Meses (Anual)',
     ];
 
+    /**
+     * Giros comerciales soportados por el ERP multitenant.
+     *
+     * @var array<string, string>
+     */
     public const GIROS_DISPONIBLES = [
         'reparacion_computadoras' => 'Reparación de Computadoras',
         'restaurante_cafeteria' => 'Restaurante / Cafetería',
@@ -56,6 +99,11 @@ class Empresa extends Model
         'reparacion_celulares' => 'Reparación de Celulares',
     ];
 
+    /**
+     * Catálogo general de páginas/módulos habilitables por empresa.
+     *
+     * @var array<string, string>
+     */
     public const PAGINAS_CATALOGO = [
         'dashboard' => 'Dashboard Principal',
         'pos' => 'Punto de Venta (POS)',
@@ -72,6 +120,11 @@ class Empresa extends Model
         'autogestion_apariencia' => 'Autogestión Visual del Propietario',
     ];
 
+    /**
+     * Matriz de páginas permitidas según el giro comercial de la empresa.
+     *
+     * @var array<string, list<string>>
+     */
     public const PAGINAS_POR_GIRO = [
         'reparacion_computadoras' => [
             'dashboard',
@@ -124,10 +177,21 @@ class Empresa extends Model
         ],
     ];
 
+    // ------------------------------------------------------------------------
+    // Reglas de negocio de páginas por giro y estado efectivo de licencia
+    // ------------------------------------------------------------------------
+
+    /**
+     * Devuelve el arreglo asociativo `clave => etiqueta` de páginas válidas
+     * para el giro indicado.
+     *
+     * @return array<string, string>
+     */
     public static function paginasPermitidasParaGiro(string $giro): array
     {
         $claves = self::PAGINAS_POR_GIRO[$giro] ?? array_keys(self::PAGINAS_CATALOGO);
         $resultado = [];
+
         foreach ($claves as $clave) {
             if (isset(self::PAGINAS_CATALOGO[$clave])) {
                 $resultado[$clave] = self::PAGINAS_CATALOGO[$clave];
@@ -137,6 +201,11 @@ class Empresa extends Model
         return $resultado;
     }
 
+    /**
+     * Evalúa el estado efectivo de la licencia (`activa`, `gracia` o
+     * `suspendida_morosidad`) comparando la fecha actual contra el
+     * vencimiento y los días de tolerancia configurados.
+     */
     public function evaluarEstadoLicenciaEfectivo(): string
     {
         if (! $this->fecha_vencimiento_licencia) {
@@ -146,6 +215,7 @@ class Empresa extends Model
         $hoy = Carbon::today();
         $vencimiento = Carbon::parse($this->fecha_vencimiento_licencia)->startOfDay();
 
+        // Aún dentro del periodo vigente
         if ($hoy->lte($vencimiento)) {
             return 'activa';
         }
@@ -153,7 +223,7 @@ class Empresa extends Model
         $diasVencidos = $vencimiento->diffInDays($hoy);
         $limiteGracia = max(1, (int) ($this->dias_gracia_licencia ?: 30));
 
-        // Solo se suspende automaticamente si excede el periodo de tolerancia (por defecto 30 dias / mes completo)
+        // Suspender automáticamente solo si se supera el periodo de tolerancia
         if ($diasVencidos > $limiteGracia) {
             return 'suspendida_morosidad';
         }
@@ -161,21 +231,37 @@ class Empresa extends Model
         return 'gracia';
     }
 
+    // ------------------------------------------------------------------------
+    // Relaciones Eloquent
+    // ------------------------------------------------------------------------
+
+    /**
+     * Sucursales registradas para la empresa.
+     */
     public function sucursales(): HasMany
     {
         return $this->hasMany(Sucursal::class, 'empresa_id');
     }
 
+    /**
+     * Registro de monitoreo de servicio y estado de timbres de la empresa.
+     */
     public function monitoreo(): HasOne
     {
         return $this->hasOne(MonitoreoServicioEmpresa::class, 'empresa_id');
     }
 
+    /**
+     * Historial de asignaciones de timbres recibidas por la empresa.
+     */
     public function asignacionesTimbres(): HasMany
     {
         return $this->hasMany(AsignacionTimbres::class, 'empresa_id');
     }
 
+    /**
+     * Facturas emitidas hacia la empresa cliente.
+     */
     public function facturas(): HasMany
     {
         return $this->hasMany(FacturaCliente::class, 'empresa_id');

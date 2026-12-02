@@ -1,5 +1,25 @@
 <?php
 
+/**
+ * ============================================================================
+ * Servicio de Reserva y Consumo de Inventario por Cotización del Taller
+ * (CotizacionReservaInventarioTallerService) — ERP Multitenant
+ * ============================================================================
+ * Gestiona el ciclo de reserva, liberación y consumo físico de refacciones
+ * vinculadas a cotizaciones y órdenes de reparación en el giro de reparación
+ * de computadoras:
+ * - Resolución de almacén físico activo con existencia para la sucursal
+ *   (`resolverAlmacenSucursal`).
+ * - Reserva de opciones sugeridas en cotización previa limpieza de reservas
+ *   anteriores de la orden (`reservarOpcionesCotizacion`).
+ * - Aplicación de la decisión del cliente: conservación de la opción elegida
+ *   y liberación inmediata del resto o rechazo (`aplicarDecisionClienteCotizacion`).
+ * - Consumo físico en inventario, liberación de reserva y asiento en el kárdex
+ *   al avanzar la orden (`consumirOpcionElegidaAlAvanzarOrden`).
+ * - Liberación total o parcial de cantidades reservadas (`liberarReservasOrden`,
+ *   `liberarReservasOrdenInterna`, `liberarCantidadProducto`).
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Giros\ReparacionComputadoras\Models\AlmacenTaller;
@@ -14,6 +34,14 @@ use Illuminate\Validation\ValidationException;
 
 class CotizacionReservaInventarioTallerService
 {
+    // ------------------------------------------------------------------------
+    // Resolución de almacén operativo por sucursal
+    // ------------------------------------------------------------------------
+
+    /**
+     * Resuelve el almacén físico activo que permite existencias para la
+     * sucursal indicada (o el primero disponible de la empresa como respaldo).
+     */
     private function resolverAlmacenSucursal(?int $sucursalId, int $empresaId = 1): ?AlmacenTaller
     {
         ContextoPropietarioTaller::conexion();
@@ -33,6 +61,10 @@ class CotizacionReservaInventarioTallerService
 
         return $query->orderBy('id')->first();
     }
+
+    // ------------------------------------------------------------------------
+    // Reserva de opciones en cotización y resolución ante decisión del cliente
+    // ------------------------------------------------------------------------
 
     /**
      * Reserva en inventario todas las opciones de refacción sugeridas en una cotización
@@ -54,6 +86,7 @@ class CotizacionReservaInventarioTallerService
         }
 
         return DB::connection('taller_rep_db')->transaction(function () use ($folioOrden, $opciones, $almacen, $usuario, $empresaId): array {
+            // Reemplazar reservas previas de la orden antes de validar y apartar nuevas cantidades
             $this->liberarReservasOrdenInterna($folioOrden);
 
             $normalizadas = [];
@@ -74,6 +107,7 @@ class CotizacionReservaInventarioTallerService
                     continue;
                 }
 
+                // Verificar disponibilidad real considerando existencias reservadas bajo bloqueo
                 /** @var ExistenciaAlmacenTaller|null $existencia */
                 $existencia = ExistenciaAlmacenTaller::query()
                     ->where('almacen_id', $almacen->id)
@@ -94,6 +128,7 @@ class CotizacionReservaInventarioTallerService
                 $nuevaReservada = bcadd($cantReservada, $cant, 4);
                 $existencia->update(['cantidad_reservada' => $nuevaReservada]);
 
+                // Registrar reserva trazable si la tabla existe en la BD del taller
                 if (Schema::connection('taller_rep_db')->hasTable('reservas_inventario_taller')) {
                     DB::connection('taller_rep_db')->table('reservas_inventario_taller')->insert([
                         'empresa_id' => $empresaId,
@@ -192,6 +227,10 @@ class CotizacionReservaInventarioTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Consumo físico en orden y liberación de reservas
+    // ------------------------------------------------------------------------
+
     /**
      * Descuenta físicamente del inventario y libera la reserva del componente elegido
      * cuando el técnico avanza la orden a reparación / pruebas / listo para entrega.
@@ -237,6 +276,7 @@ class CotizacionReservaInventarioTallerService
                     $cantAnt = (string) $existencia->cantidad;
                     $resAnt = (string) $existencia->cantidad_reservada;
 
+                    // Rebajar existencia física y cantidad reservada sin caer por debajo de cero
                     $cantNueva = bcsub($cantAnt, $cant, 4);
                     if (bccomp($cantNueva, '0.0000', 4) === -1) {
                         $cantNueva = '0.0000';
@@ -252,6 +292,7 @@ class CotizacionReservaInventarioTallerService
                         'cantidad_reservada' => $resNueva,
                     ]);
 
+                    // Registrar salida por consumo de orden en el kárdex
                     MovimientoInventarioTaller::query()->create([
                         'empresa_id' => $empresaId,
                         'almacen_id' => $almId,
@@ -295,6 +336,9 @@ class CotizacionReservaInventarioTallerService
         }, 3);
     }
 
+    /**
+     * Libera todas las reservas activas asociadas al folio de una orden.
+     */
     public function liberarReservasOrden(string $folioOrden): void
     {
         ContextoPropietarioTaller::conexion();
@@ -303,6 +347,10 @@ class CotizacionReservaInventarioTallerService
         }, 3);
     }
 
+    /**
+     * Ejecuta la liberación de reservas activas para un folio dentro de una
+     * transacción ya iniciada.
+     */
     private function liberarReservasOrdenInterna(string $folioOrden): void
     {
         if (! Schema::connection('taller_rep_db')->hasTable('reservas_inventario_taller')) {
@@ -330,6 +378,10 @@ class CotizacionReservaInventarioTallerService
             ]);
     }
 
+    /**
+     * Descuenta una cantidad reservada de la existencia del producto en un
+     * almacén concreto sin dejar `cantidad_reservada` en negativo.
+     */
     private function liberarCantidadProducto(int $almacenId, int $productoId, string $cantidad): void
     {
         /** @var ExistenciaAlmacenTaller|null $existencia */

@@ -1,5 +1,14 @@
 <?php
 
+/**
+ * ============================================================================
+ * Seeder Principal de Base de Datos (DatabaseSeeder) — ERP Multitenant
+ * ============================================================================
+ * Punto de entrada para poblar la base de datos inicial de la aplicación,
+ * utilizando `WithoutModelEvents` para evitar disparos de eventos de modelos
+ * durante el sembrado y creando el usuario de prueba predeterminado.
+ */
+
 namespace Database\Seeders;
 
 use App\Models\User;
@@ -10,13 +19,20 @@ class DatabaseSeeder extends Seeder
 {
     use WithoutModelEvents;
 
+    // ------------------------------------------------------------------------
+    // Ejecución del sembrado inicial
+    // ------------------------------------------------------------------------
+
     /**
-     * Seed the application's database.
+     * Pobla la base de datos de la aplicación con registros iniciales o de
+     * prueba.
      */
     public function run(): void
     {
+        // Ejemplo para generar múltiples usuarios de prueba mediante factory:
         // User::factory(10)->create();
 
+        // Usuario de prueba base
         User::factory()->create([
             'name' => 'Test User',
             'email' => 'test@example.com',

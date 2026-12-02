@@ -1,5 +1,11 @@
 <?php
 
+/**
+ * Controlador de Autogestion del Taller de Computadoras
+ * (AutogestionTallerController) - ERP Multitenant
+ * Persistencia en base de datos (`erp_reparacion_computadoras` / `configuraciones_taller`).
+ */
+
 namespace Giros\ReparacionComputadoras\Controllers;
 
 use Giros\ReparacionComputadoras\Models\UsuarioTaller;
@@ -7,21 +13,24 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\Str;
 
 class AutogestionTallerController extends Controller
 {
+    /**
+     * Devuelve la clave logica en base de datos (`configuraciones_taller`) para
+     * la configuracion publica de una empresa (sin uso de archivos JSON).
+     */
     public static function rutaConfigJson(int $empresaId): string
     {
-        $dir = storage_path('app/giros/reparacion_computadoras');
-        if (! is_dir($dir)) {
-            mkdir($dir, 0777, true);
-        }
-
-        return "{$dir}/empresa_{$empresaId}_publica.json";
+        return "bd://erp_reparacion_computadoras/configuraciones_taller/{$empresaId}/publica";
     }
 
+    /**
+     * Devuelve el catálogo de opciones de degradado disponibles para el fondo.
+     */
     public static function catalogoDegradados(): array
     {
         return [
@@ -32,6 +41,11 @@ class AutogestionTallerController extends Controller
             'vertical_profundo' => 'Vertical profundo de arriba hacia abajo',
         ];
     }
+
+    /**
+     * Devuelve el catálogo de familias tipográficas permitidas en la
+     * autogestión del taller.
+     */
     public static function catalogoFuentes(): array
     {
         return [
@@ -45,6 +59,78 @@ class AutogestionTallerController extends Controller
             '"Courier New", Courier, monospace' => 'Courier New',
             'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif' => 'Impact',
         ];
+    }
+
+    /**
+     * Carga la configuración pública de la empresa combinando valores por
+     * defecto con los datos persistidos en JSON.
+     */
+    protected static function conexionGiroBd()
+    {
+        $dbCfg = config('database.connections.mysql', []);
+        $dbCfg['database'] = 'erp_reparacion_computadoras';
+        config(['database.connections.taller_rep_db' => $dbCfg]);
+        DB::purge('taller_rep_db');
+
+        return DB::connection('taller_rep_db');
+    }
+
+    protected static function leerConfigBd(int $empresaId, string $clave): ?array
+    {
+        try {
+            $conn = static::conexionGiroBd();
+            $schema = \Illuminate\Support\Facades\Schema::connection('taller_rep_db');
+            if (! $schema->hasTable('configuraciones_taller')) {
+                return null;
+            }
+            $fila = $conn->table('configuraciones_taller')
+                ->where('empresa_id', $empresaId)
+                ->where('clave', $clave)
+                ->first();
+            if (! $fila || ! isset($fila->valor_json)) {
+                return null;
+            }
+            $decoded = is_array($fila->valor_json) ? $fila->valor_json : json_decode((string) $fila->valor_json, true);
+
+            return is_array($decoded) ? $decoded : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    protected static function guardarConfigBd(int $empresaId, string $clave, array $datos): void
+    {
+        $conn = static::conexionGiroBd();
+        $schema = \Illuminate\Support\Facades\Schema::connection('taller_rep_db');
+        if (! $schema->hasTable('configuraciones_taller')) {
+            $schema->create('configuraciones_taller', function (\Illuminate\Database\Schema\Blueprint $table) {
+                $table->id();
+                $table->unsignedBigInteger('empresa_id')->index();
+                $table->string('clave', 80)->index();
+                $table->longText('valor_json')->nullable();
+                $table->timestamps();
+                $table->unique(['empresa_id', 'clave']);
+            });
+        }
+
+        $conn->table('configuraciones_taller')->updateOrInsert(
+            ['empresa_id' => $empresaId, 'clave' => $clave],
+            [
+                'valor_json' => json_encode($datos, JSON_UNESCAPED_UNICODE),
+                'updated_at' => now(),
+                'created_at' => now(),
+            ]
+        );
+    }
+
+    public static function cargarPromosDescuentosPosBd(int $empresaId): array
+    {
+        return static::leerConfigBd($empresaId, 'promociones_descuentos') ?? [];
+    }
+
+    public static function guardarPromosDescuentosPosBd(int $empresaId, array $datos): void
+    {
+        static::guardarConfigBd($empresaId, 'promociones_descuentos', $datos);
     }
     public static function cargarConfiguracionPublica(int $empresaId): array
     {
@@ -85,12 +171,7 @@ class AutogestionTallerController extends Controller
             'promociones' => [],
         ];
 
-        $path = static::rutaConfigJson($empresaId);
-        if (! file_exists($path)) {
-            return $defaults;
-        }
-
-        $decoded = json_decode((string) file_get_contents($path), true);
+        $decoded = static::leerConfigBd($empresaId, 'publica');
         if (! is_array($decoded)) {
             return $defaults;
         }
@@ -104,10 +185,8 @@ class AutogestionTallerController extends Controller
 
     public static function guardarConfiguracionPublica(int $empresaId, array $data): void
     {
-        $path = static::rutaConfigJson($empresaId);
-        file_put_contents($path, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . PHP_EOL);
+        static::guardarConfigBd($empresaId, 'publica', $data);
     }
-
     public static function cargarConfiguracionPorAmbito(int $empresaId, string $ambito = 'publica'): array
     {
         $ambito = in_array($ambito, ['publica', 'internas', 'promociones_descuentos'], true) ? $ambito : 'publica';
@@ -138,6 +217,14 @@ class AutogestionTallerController extends Controller
         return array_replace($internasDefaults, $guardadas);
     }
 
+    // ------------------------------------------------------------------------
+    // Vista de autogestión y actualización de ajustes generales
+    // ------------------------------------------------------------------------
+
+    /**
+     * Renderiza la vista de autogestión del taller cargando los datos de la
+     * empresa, plantilla activa, ámbitos, pestaña activa y catálogos.
+     */
     public function edit(Request $request)
     {
         View::addNamespace('taller_computadoras', base_path('giros/reparacion_computadoras/views'));
@@ -182,6 +269,11 @@ class AutogestionTallerController extends Controller
         ]);
     }
 
+    /**
+     * Valida y guarda los ajustes generales del nombre de empresa y del
+     * ámbito seleccionado (`internas` o `publica`), gestionando el archivo de
+     * imagen de fondo.
+     */
     public function updateGeneral(Request $request): RedirectResponse
     {
         $ambito = (string) $request->input('ambito', 'publica');
@@ -217,6 +309,7 @@ class AutogestionTallerController extends Controller
         $usuario = $request->attributes->get('usuario_taller');
         $empresaId = (int) $usuario->empresa_id;
 
+        // Actualizar nombre comercial de la empresa en la base principal
         DB::connection('mysql')
             ->table('empresas')
             ->where('id', $empresaId)
@@ -259,42 +352,44 @@ class AutogestionTallerController extends Controller
             $config['fuente_familia'] = $fuenteElegida;
             $config['color_fondo'] = $datos['color_fondo'];
             $config['color_tarjeta'] = $datos['color_tarjeta'];
-        if ($request->boolean('quitar_fondo_imagen')) {
-            $actualImg = ltrim((string) ($config['fondo_imagen'] ?? ''), '/');
-            if ($actualImg !== '' && str_starts_with($actualImg, 'uploads/giros/reparacion_computadoras/')) {
-                $full = public_path($actualImg);
-                if (file_exists($full)) {
-                    @unlink($full);
+
+            // Gestionar eliminación o subida de imagen de fondo pública
+            if ($request->boolean('quitar_fondo_imagen')) {
+                $actualImg = ltrim((string) ($config['fondo_imagen'] ?? ''), '/');
+                if ($actualImg !== '' && str_starts_with($actualImg, 'uploads/giros/reparacion_computadoras/')) {
+                    $full = public_path($actualImg);
+                    if (file_exists($full)) {
+                        @unlink($full);
+                    }
                 }
-            }
-            $config['fondo_imagen'] = '';
-        } elseif ($request->hasFile('fondo_imagen_archivo')) {
-            $actualImg = ltrim((string) ($config['fondo_imagen'] ?? ''), '/');
-            if ($actualImg !== '' && str_starts_with($actualImg, 'uploads/giros/reparacion_computadoras/')) {
-                $full = public_path($actualImg);
-                if (file_exists($full)) {
-                    @unlink($full);
+                $config['fondo_imagen'] = '';
+            } elseif ($request->hasFile('fondo_imagen_archivo')) {
+                $actualImg = ltrim((string) ($config['fondo_imagen'] ?? ''), '/');
+                if ($actualImg !== '' && str_starts_with($actualImg, 'uploads/giros/reparacion_computadoras/')) {
+                    $full = public_path($actualImg);
+                    if (file_exists($full)) {
+                        @unlink($full);
+                    }
                 }
+
+                $relDir = "uploads/giros/reparacion_computadoras/empresa_{$empresaId}";
+                $absDir = public_path($relDir);
+                if (! is_dir($absDir)) {
+                    mkdir($absDir, 0777, true);
+                }
+
+                $archivo = $request->file('fondo_imagen_archivo');
+                $ext = strtolower($archivo->getClientOriginalExtension() ?: 'jpg');
+                $nombreFondo = 'fondo_' . time() . '_' . Str::random(6) . '.' . $ext;
+                $archivo->move($absDir, $nombreFondo);
+                $config['fondo_imagen'] = '/' . trim($relDir, '/') . '/' . $nombreFondo;
             }
 
-            $relDir = "uploads/giros/reparacion_computadoras/empresa_{$empresaId}";
-            $absDir = public_path($relDir);
-            if (! is_dir($absDir)) {
-                mkdir($absDir, 0777, true);
-            }
-
-            $archivo = $request->file('fondo_imagen_archivo');
-            $ext = strtolower($archivo->getClientOriginalExtension() ?: 'jpg');
-            $nombreFondo = 'fondo_' . time() . '_' . Str::random(6) . '.' . $ext;
-            $archivo->move($absDir, $nombreFondo);
-            $config['fondo_imagen'] = '/' . trim($relDir, '/') . '/' . $nombreFondo;
-        }
-
-        $degradadosValidos = array_keys(static::catalogoDegradados());
-        $degElegido = $datos['fondo_degradado'] ?? 'oscuro_suave';
-        $config['fondo_degradado'] = in_array($degElegido, $degradadosValidos, true) ? $degElegido : 'oscuro_suave';
-        $config['fondo_estatico'] = $request->boolean('fondo_estatico');
-        $config['transparencia_flotantes'] = max(0, min(85, (int) ($datos['transparencia_flotantes'] ?? 25)));
+            $degradadosValidos = array_keys(static::catalogoDegradados());
+            $degElegido = $datos['fondo_degradado'] ?? 'oscuro_suave';
+            $config['fondo_degradado'] = in_array($degElegido, $degradadosValidos, true) ? $degElegido : 'oscuro_suave';
+            $config['fondo_estatico'] = $request->boolean('fondo_estatico');
+            $config['transparencia_flotantes'] = max(0, min(85, (int) ($datos['transparencia_flotantes'] ?? 25)));
         }
 
         static::guardarConfiguracionPublica($empresaId, $config);
@@ -306,6 +401,14 @@ class AutogestionTallerController extends Controller
                 : 'Configuración de la página pública guardada.');
     }
 
+    // ------------------------------------------------------------------------
+    // Gestión de carrusel, servicios y promociones públicas
+    // ------------------------------------------------------------------------
+
+    /**
+     * Actualiza el intervalo de transición del carrusel público en
+     * milisegundos.
+     */
     public function actualizarCarruselConfig(Request $request): RedirectResponse
     {
         $datos = $request->validate([
@@ -326,6 +429,10 @@ class AutogestionTallerController extends Controller
             ->with('status', 'Velocidad del carrusel actualizada.');
     }
 
+    /**
+     * Sube una nueva imagen al directorio público de la empresa y la agrega
+     * al carrusel.
+     */
     public function agregarImagen(Request $request): RedirectResponse
     {
         $datos = $request->validate([
@@ -363,6 +470,10 @@ class AutogestionTallerController extends Controller
             ->with('status', 'Imagen agregada al carrusel.');
     }
 
+    /**
+     * Elimina una imagen del carrusel por su identificador y borra su archivo
+     * físico si pertenece a la carpeta de cargas del giro.
+     */
     public function eliminarImagen(Request $request, string $imagenId): RedirectResponse
     {
         /** @var UsuarioTaller $usuario */
@@ -371,6 +482,7 @@ class AutogestionTallerController extends Controller
 
         $config = static::cargarConfiguracionPublica($empresaId);
         $restantes = [];
+
         foreach ($config['imagenes'] as $img) {
             if (($img['id'] ?? '') === $imagenId) {
                 $url = ltrim((string) ($img['url'] ?? ''), '/');
@@ -393,6 +505,9 @@ class AutogestionTallerController extends Controller
             ->with('status', 'Imagen eliminada del carrusel.');
     }
 
+    /**
+     * Agrega un nuevo servicio a la lista pública de la empresa.
+     */
     public function agregarServicio(Request $request): RedirectResponse
     {
         $datos = $request->validate([
@@ -417,6 +532,9 @@ class AutogestionTallerController extends Controller
             ->with('status', 'Servicio agregado.');
     }
 
+    /**
+     * Elimina un servicio de la configuración pública según su índice.
+     */
     public function eliminarServicio(Request $request, int $indice): RedirectResponse
     {
         /** @var UsuarioTaller $usuario */
@@ -435,6 +553,9 @@ class AutogestionTallerController extends Controller
             ->with('status', 'Servicio eliminado.');
     }
 
+    /**
+     * Agrega una promoción pública a la configuración de la empresa.
+     */
     public function agregarPromocion(Request $request): RedirectResponse
     {
         $datos = $request->validate([
@@ -461,6 +582,9 @@ class AutogestionTallerController extends Controller
             ->with('status', 'Promoción agregada.');
     }
 
+    /**
+     * Elimina una promoción pública de la configuración según su índice.
+     */
     public function eliminarPromocion(Request $request, int $indice): RedirectResponse
     {
         /** @var UsuarioTaller $usuario */
@@ -479,7 +603,15 @@ class AutogestionTallerController extends Controller
             ->with('status', 'Promoción eliminada.');
     }
 
-                public function guardarReglasDescuentoPos(\Illuminate\Http\Request $request)
+    // ------------------------------------------------------------------------
+    // Reglas de combos y descuentos para POS
+    // ------------------------------------------------------------------------
+
+    /**
+     * Crea o actualiza una regla de combo/descuento en el archivo JSON de
+     * promociones POS y sincroniza los campos legacy de `primera_orden`.
+     */
+    public function guardarReglasDescuentoPos(\Illuminate\Http\Request $request)
     {
         $datos = $request->validate([
             'combo_id' => ['nullable', 'string', 'max:80'],
@@ -501,13 +633,9 @@ class AutogestionTallerController extends Controller
             'combo_sucursales' => ['nullable', 'array'],
         ]);
 
-        $usuario = \Illuminate\Support\Facades\Auth::user(); $empresaId = (int) ($usuario->empresa_id ?? $request->session()->get('taller_empresa_id', 1) ?: 1);
-        $rutaJson = storage_path('app/taller_computadoras/promos_descuentos_' . preg_replace('/[^a-zA-Z0-9_-]/', '_', (string) $empresaId) . '.json');
-        if (! is_dir(dirname($rutaJson))) {
-            @mkdir(dirname($rutaJson), 0775, true);
-        }
-
-        $actual = file_exists($rutaJson) ? (json_decode(file_get_contents($rutaJson), true) ?: []) : [];
+        $usuario = \Illuminate\Support\Facades\Auth::user();
+        $empresaId = (int) ($usuario->empresa_id ?? $request->session()->get('taller_empresa_id', 1) ?: 1);
+        $actual = static::cargarPromosDescuentosPosBd($empresaId);
         $combos = is_array($actual['combos'] ?? null) ? $actual['combos'] : [];
 
         $tipo = (string) $datos['combo_tipo'];
@@ -551,6 +679,7 @@ class AutogestionTallerController extends Controller
             'activo' => true,
         ];
 
+        // Actualizar existente o anexar nuevo combo
         if ($comboEditId !== '') {
             $encontrado = false;
             foreach ($combos as $idx => $c) {
@@ -568,7 +697,7 @@ class AutogestionTallerController extends Controller
             $combos[] = $registro;
         }
 
-        // Sincronizar también campos legacy de primera_orden para compatibilidad con POS
+        // Sincronizar campos legacy de primera_orden para compatibilidad con POS
         $primeraActiva = false;
         $primeraTipo = 'porcentaje';
         $primeraValor = 0;
@@ -595,22 +724,21 @@ class AutogestionTallerController extends Controller
             'actualizado_en' => now()->toDateTimeString(),
         ];
 
-        file_put_contents($rutaJson, json_encode($nuevaCfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        static::guardarPromosDescuentosPosBd($empresaId, $nuevaCfg);
 
         return redirect()
             ->route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos'])
             ->with('status', 'Promoción / descuento guardado correctamente.');
     }
 
-    
-
-    
-
+    /**
+     * Alterna o establece el estado activo/inactivo de un combo o regla POS.
+     */
     public function actualizarComboPos(\Illuminate\Http\Request $request, string $comboId)
     {
-        $usuario = \Illuminate\Support\Facades\Auth::user(); $empresaId = (int) ($usuario->empresa_id ?? $request->session()->get('taller_empresa_id', 1) ?: 1);
-        $rutaJson = storage_path('app/taller_computadoras/promos_descuentos_' . preg_replace('/[^a-zA-Z0-9_-]/', '_', (string) $empresaId) . '.json');
-        $actual = file_exists($rutaJson) ? (json_decode(file_get_contents($rutaJson), true) ?: []) : [];
+        $usuario = \Illuminate\Support\Facades\Auth::user();
+        $empresaId = (int) ($usuario->empresa_id ?? $request->session()->get('taller_empresa_id', 1) ?: 1);
+        $actual = static::cargarPromosDescuentosPosBd($empresaId);
         $combos = is_array($actual['combos'] ?? null) ? $actual['combos'] : [];
 
         foreach ($combos as $idx => $cmb) {
@@ -626,22 +754,22 @@ class AutogestionTallerController extends Controller
 
         $actual['combos'] = array_values($combos);
         $actual['actualizado_en'] = now()->toDateTimeString();
-        file_put_contents($rutaJson, json_encode($actual, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        static::guardarPromosDescuentosPosBd($empresaId, $actual);
 
         return redirect()
             ->route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos'])
             ->with('status', 'Estado de la promoción / combo actualizado.');
     }
 
-    
-
-        public function eliminarComboPos(\Illuminate\Http\Request $request, string $comboId)
+    /**
+     * Elimina un combo o regla de descuento POS y ajusta el estado de la
+     * promoción de primera orden si aplica.
+     */
+    public function eliminarComboPos(\Illuminate\Http\Request $request, string $comboId)
     {
         $usuario = \Illuminate\Support\Facades\Auth::user();
         $empresaId = (int) ($usuario->empresa_id ?? $request->session()->get('taller_empresa_id', 1) ?: 1);
-        $rutaJson = storage_path('app/taller_computadoras/promos_descuentos_' . $empresaId . '.json');
-
-        $actual = file_exists($rutaJson) ? (json_decode(file_get_contents($rutaJson), true) ?: []) : [];
+        $actual = static::cargarPromosDescuentosPosBd($empresaId);
         $combos = is_array($actual['combos'] ?? null) ? $actual['combos'] : [];
 
         if ($comboId === 'cmb_primera_orden_default') {
@@ -669,10 +797,7 @@ class AutogestionTallerController extends Controller
         }
 
         $actual['actualizado_en'] = now()->toDateTimeString();
-        if (! is_dir(dirname($rutaJson))) {
-            @mkdir(dirname($rutaJson), 0775, true);
-        }
-        file_put_contents($rutaJson, json_encode($actual, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        static::guardarPromosDescuentosPosBd($empresaId, $actual);
 
         return redirect()
             ->route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos'])

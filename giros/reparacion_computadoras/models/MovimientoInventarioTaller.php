@@ -1,5 +1,23 @@
 <?php
 
+/**
+ * ============================================================================
+ * Modelo de Movimiento de Inventario del Taller
+ * (MovimientoInventarioTaller) — ERP Multitenant
+ * ============================================================================
+ * Representa un asiento histórico e inmutable en el kárdex de inventario del
+ * giro de reparación de computadoras:
+ * - Constantes de tipos de movimiento (`TIPO_ENTRADA`, `TIPO_SALIDA`,
+ *   `TIPO_CONSUMO`, `TIPO_AJUSTE_POSITIVO`, `TIPO_AJUSTE_NEGATIVO`,
+ *   `TIPO_TRANSFERENCIA_SALIDA`, `TIPO_TRANSFERENCIA_TRANSITO`,
+ *   `TIPO_TRANSFERENCIA_ENTRADA`).
+ * - Conexión dinámica mediante `UsaConexionTallerReparacion`, desactivación
+ *   de `UPDATED_AT`, asignación masiva (`$fillable`) y casts decimales/fecha.
+ * - Relaciones Eloquent hacia `almacen` y `producto`.
+ * - Protección de integridad e inmutabilidad en `booted()`, impidiendo
+ *   modificar o eliminar registros históricos mediante `LogicException`.
+ */
+
 namespace Giros\ReparacionComputadoras\Models;
 
 use Illuminate\Database\Eloquent\Model;
@@ -9,6 +27,10 @@ use LogicException;
 class MovimientoInventarioTaller extends Model
 {
     use UsaConexionTallerReparacion;
+
+    // ------------------------------------------------------------------------
+    // Constantes de clasificación de movimientos y marcas de tiempo
+    // ------------------------------------------------------------------------
 
     public const TIPO_ENTRADA = 'entrada';
 
@@ -27,6 +49,10 @@ class MovimientoInventarioTaller extends Model
     public const TIPO_TRANSFERENCIA_ENTRADA = 'transferencia_entrada';
 
     public const UPDATED_AT = null;
+
+    // ------------------------------------------------------------------------
+    // Configuración de tabla, asignación masiva y casts
+    // ------------------------------------------------------------------------
 
     protected $table = 'movimientos_inventario_taller';
 
@@ -64,16 +90,34 @@ class MovimientoInventarioTaller extends Model
         ];
     }
 
+    // ------------------------------------------------------------------------
+    // Relaciones Eloquent
+    // ------------------------------------------------------------------------
+
+    /**
+     * Obtiene el almacén donde ocurrió el movimiento de inventario.
+     */
     public function almacen(): BelongsTo
     {
         return $this->belongsTo(AlmacenTaller::class, 'almacen_id');
     }
 
+    /**
+     * Obtiene el producto o refacción involucrado en el movimiento.
+     */
     public function producto(): BelongsTo
     {
         return $this->belongsTo(ProductoTaller::class, 'producto_id');
     }
 
+    // ------------------------------------------------------------------------
+    // Protección de inmutabilidad de registros del kárdex
+    // ------------------------------------------------------------------------
+
+    /**
+     * Bloquea cualquier intento de actualización o borrado sobre registros de
+     * movimientos de inventario para preservar la trazabilidad histórica.
+     */
     protected static function booted(): void
     {
         static::updating(function (): never {

@@ -1,5 +1,20 @@
 <?php
 
+/**
+ * ============================================================================
+ * Servicio de Aprovisionamiento de Base de Datos del Taller
+ * (ProvisionarBaseTallerService) — ERP Multitenant
+ * ============================================================================
+ * Crea y prepara de forma aislada la base de datos MySQL de cada empresa en el
+ * giro de reparación de computadoras:
+ * - Generación normalizada, acotada y validada de nombres de base de datos
+ *   (`generarNombreBaseDatos`).
+ * - Creación del esquema en MySQL si no existe, ejecución ordenada de las
+ *   migraciones del módulo, inicialización de estructura base mediante
+ *   `GestionAlmacenesTallerService` y restauración segura del contexto de
+ *   conexión (`aprovisionarEmpresa`).
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Illuminate\Support\Facades\DB;
@@ -9,7 +24,15 @@ use RuntimeException;
 
 class ProvisionarBaseTallerService
 {
+    // ------------------------------------------------------------------------
+    // Prefijo estándar para bases de datos de empresas del giro
+    // ------------------------------------------------------------------------
+
     private const PREFIJO_BASE = 'taller_pc_';
+
+    // ------------------------------------------------------------------------
+    // Generación y validación de nombres de base de datos
+    // ------------------------------------------------------------------------
 
     /**
      * Genera un nombre de base de datos seguro y único para una empresa
@@ -17,6 +40,7 @@ class ProvisionarBaseTallerService
      */
     public function generarNombreBaseDatos(string $nombreEmpresa, int|string|null $identificadorUnico = null): string
     {
+        // Normalizar nombre de empresa a slug alfanumérico en minúsculas
         $slug = Str::of(Str::ascii($nombreEmpresa))
             ->lower()
             ->replaceMatches('/[^a-z0-9]+/', '_')
@@ -28,6 +52,7 @@ class ProvisionarBaseTallerService
             $slug = 'empresa';
         }
 
+        // Construir sufijo determinístico a partir del identificador o aleatorio si falta
         $sufijo = '';
         if ($identificadorUnico !== null && trim((string) $identificadorUnico) !== '') {
             $sufijoClean = Str::of(Str::ascii((string) $identificadorUnico))
@@ -54,6 +79,10 @@ class ProvisionarBaseTallerService
         return $candidato;
     }
 
+    // ------------------------------------------------------------------------
+    // Creación de esquema, migraciones e inicialización de sucursal base
+    // ------------------------------------------------------------------------
+
     /**
      * Crea la base de datos en MySQL si no existe y ejecuta las migraciones
      * del giro de reparación de computadoras sobre ella.
@@ -64,6 +93,7 @@ class ProvisionarBaseTallerService
     {
         $nombreBase = $this->generarNombreBaseDatos($nombreEmpresa, $identificadorUnico);
 
+        // Abrir conexión administrativa sin base seleccionada para consultar y crear el esquema
         $mysqlCfg = config('database.connections.mysql', []);
         $adminCfg = $mysqlCfg;
         $adminCfg['database'] = null;
@@ -87,6 +117,7 @@ class ProvisionarBaseTallerService
         $anterior = ContextoPropietarioTaller::resolverNombreBaseDatos();
 
         try {
+            // Cambiar al contexto de la nueva base para ejecutar migraciones y sembrar estructura base
             ContextoPropietarioTaller::establecerBaseDatos($nombreBase);
 
             $migracionesDir = dirname(__DIR__) . '/migrations';
@@ -114,6 +145,7 @@ class ProvisionarBaseTallerService
         } catch (\Throwable $e) {
             throw new RuntimeException("Error aprovisionando la base de datos {$nombreBase}: {$e->getMessage()}", 0, $e);
         } finally {
+            // Restaurar el contexto previo antes de salir, ocurra error o no
             ContextoPropietarioTaller::establecerBaseDatos($anterior === 'erp_reparacion_computadoras' ? null : $anterior);
         }
     }

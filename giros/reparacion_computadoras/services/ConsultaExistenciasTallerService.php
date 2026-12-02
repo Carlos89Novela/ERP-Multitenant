@@ -1,5 +1,20 @@
 <?php
 
+/**
+ * ============================================================================
+ * Servicio de Consulta de Existencias y Kárdex del Taller
+ * (ConsultaExistenciasTallerService) — ERP Multitenant
+ * ============================================================================
+ * Proporciona consultas de lectura sobre inventarios y movimientos históricos
+ * en el giro de reparación de computadoras:
+ * - Listado detallado de existencias por almacén/sucursal/producto con
+ *   disponibilidad y valoración (`listarExistencias`).
+ * - Matriz comparativa de existencias por producto across almacenes activos
+ *   con totales físicos y disponibles (`matrizEntreAlmacenes`).
+ * - Consulta filtrable y paginada/limitada del kárdex de movimientos
+ *   inmutables (`kardex`).
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Giros\ReparacionComputadoras\Models\AlmacenTaller;
@@ -10,6 +25,10 @@ use Illuminate\Support\Collection;
 
 class ConsultaExistenciasTallerService
 {
+    // ------------------------------------------------------------------------
+    // Consulta detallada de existencias por sucursal, almacén y producto
+    // ------------------------------------------------------------------------
+
     /**
      * Lista existencias detalladas filtrables por sucursal, almacén, producto o búsqueda.
      *
@@ -20,6 +39,7 @@ class ConsultaExistenciasTallerService
     {
         ContextoPropietarioTaller::conexion();
 
+        // Normalizar criterios de filtrado
         $sucursalId = filter_var($filtros['sucursal_id'] ?? null, FILTER_VALIDATE_INT);
         $almacenId = filter_var($filtros['almacen_id'] ?? null, FILTER_VALIDATE_INT);
         $productoId = filter_var($filtros['producto_id'] ?? null, FILTER_VALIDATE_INT);
@@ -52,6 +72,7 @@ class ConsultaExistenciasTallerService
             });
         }
 
+        // Calcular disponible y valor total con precisión decimal de 4 dígitos
         return $query->orderBy('producto_id')->orderBy('almacen_id')->get()->map(function (ExistenciaAlmacenTaller $ext): array {
             $cantidad = (string) $ext->cantidad;
             $reservada = (string) $ext->cantidad_reservada;
@@ -82,6 +103,10 @@ class ConsultaExistenciasTallerService
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Matriz comparativa entre almacenes y sucursales
+    // ------------------------------------------------------------------------
+
     /**
      * Construye una matriz comparativa de existencias por producto across todas las sucursales/almacenes
      * para ubicar fácilmente dónde hay stock disponible y dónde hacer traspasos.
@@ -95,6 +120,7 @@ class ConsultaExistenciasTallerService
     {
         ContextoPropietarioTaller::conexion();
 
+        // Obtener columnas de almacenes activos que manejan existencias
         $almacenes = AlmacenTaller::query()
             ->with('sucursal:id,codigo,nombre,es_matriz,activa')
             ->where('activo', true)
@@ -103,6 +129,7 @@ class ConsultaExistenciasTallerService
             ->orderBy('id')
             ->get();
 
+        // Obtener productos activos filtrados opcionalmente por SKU o nombre
         $productosQuery = ProductoTaller::query()
             ->with(['existencias.almacen.sucursal'])
             ->where('activo', true)
@@ -118,6 +145,7 @@ class ConsultaExistenciasTallerService
 
         $productos = $productosQuery->get();
 
+        // Consolidar saldos por almacén y totales globales por producto
         $matriz = $productos->map(function (ProductoTaller $prod) use ($almacenes): array {
             $porAlmacen = [];
             $totalFisico = '0.0000';
@@ -163,6 +191,10 @@ class ConsultaExistenciasTallerService
         ];
     }
 
+    // ------------------------------------------------------------------------
+    // Consulta histórica del kárdex de movimientos
+    // ------------------------------------------------------------------------
+
     /**
      * Consulta movimientos inmutables del kardex filtrables por producto, almacén o tipo.
      *
@@ -173,6 +205,7 @@ class ConsultaExistenciasTallerService
     {
         ContextoPropietarioTaller::conexion();
 
+        // Normalizar filtros y acotar límite de registros consultados (máximo 500)
         $productoId = filter_var($filtros['producto_id'] ?? null, FILTER_VALIDATE_INT);
         $almacenId = filter_var($filtros['almacen_id'] ?? null, FILTER_VALIDATE_INT);
         $tipo = is_string($filtros['tipo'] ?? null) ? trim((string) $filtros['tipo']) : '';

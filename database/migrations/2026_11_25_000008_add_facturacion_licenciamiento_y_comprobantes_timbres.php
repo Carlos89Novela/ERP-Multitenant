@@ -1,13 +1,35 @@
 <?php
 
+/**
+ * ============================================================================
+ * Migración de Comprobantes en Lotes, Licenciamiento y Facturación — ERP Multitenant
+ * ============================================================================
+ * Amplía de forma idempotente el esquema de timbres y empresas, y crea la tabla
+ * de facturación hacia clientes:
+ * - `bolsa_timbres_lotes`: rutas de comprobantes `xml_path` y `pdf_path`.
+ * - `empresas`: parámetros de licencia (`plazo_meses`, `monto_renta`,
+ *   `fecha_vencimiento_licencia`, `dias_gracia_licencia`, `estado_licencia`).
+ * - `facturas_clientes`: facturación de renta, paquetes de timbres o mixta,
+ *   importes, estatus, fechas, archivos CFDI y notas por empresa.
+ */
+
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // ------------------------------------------------------------------------
+    // Aplicación de cambios y creación de tablas (up)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Ejecuta las modificaciones en `bolsa_timbres_lotes` y `empresas`, y crea
+     * la tabla `facturas_clientes` si aún no existe.
+     */
     public function up(): void
     {
+        // Archivos XML y PDF de respaldo en lotes de compra de timbres
         if (Schema::hasTable('bolsa_timbres_lotes')) {
             Schema::table('bolsa_timbres_lotes', function (Blueprint $table) {
                 if (! Schema::hasColumn('bolsa_timbres_lotes', 'xml_path')) {
@@ -19,6 +41,7 @@ return new class extends Migration
             });
         }
 
+        // Configuración de plazo, renta, vencimiento, gracia y estado de licencia por empresa
         if (Schema::hasTable('empresas')) {
             Schema::table('empresas', function (Blueprint $table) {
                 if (! Schema::hasColumn('empresas', 'plazo_meses')) {
@@ -39,14 +62,21 @@ return new class extends Migration
             });
         }
 
+        // Facturas emitidas a empresas clientes por renta, timbres o concepto mixto
         if (! Schema::hasTable('facturas_clientes')) {
             Schema::create('facturas_clientes', function (Blueprint $table) {
                 $table->id();
+
+                // Vinculación con empresa y folio fiscal/interno único
                 $table->foreignId('empresa_id')->constrained('empresas')->cascadeOnDelete();
                 $table->string('folio', 60)->unique();
+
+                // Concepto, vigencia y timbres incluidos
                 $table->string('concepto_tipo', 30); // renta_plataforma | paquete_timbres | mixto
                 $table->unsignedTinyInteger('plazo_meses')->nullable(); // 1, 3, 6, 9, 12 cuando aplica
                 $table->unsignedInteger('timbres_incluidos')->default(0);
+
+                // Desglose económico, estado y fechas clave
                 $table->decimal('subtotal', 12, 2);
                 $table->decimal('iva', 12, 2)->default(0);
                 $table->decimal('total', 12, 2);
@@ -54,6 +84,8 @@ return new class extends Migration
                 $table->date('fecha_emision');
                 $table->date('fecha_vencimiento')->nullable();
                 $table->timestamp('pagada_at')->nullable();
+
+                // Comprobantes XML/PDF y observaciones adicionales
                 $table->string('xml_path', 255)->nullable();
                 $table->string('pdf_path', 255)->nullable();
                 $table->text('notas')->nullable();
@@ -62,6 +94,14 @@ return new class extends Migration
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Reversión de cambios y eliminación de tablas (down)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Revierte los cambios eliminando `facturas_clientes` y retirando las
+     * columnas agregadas en `empresas` y `bolsa_timbres_lotes`.
+     */
     public function down(): void
     {
         Schema::dropIfExists('facturas_clientes');

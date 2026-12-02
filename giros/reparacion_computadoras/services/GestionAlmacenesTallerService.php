@@ -1,5 +1,23 @@
 <?php
 
+/**
+ * ============================================================================
+ * Servicio de Gestión de Sucursales, Almacenes y Usuarios del Taller
+ * (GestionAlmacenesTallerService) — ERP Multitenant
+ * ============================================================================
+ * Administra la estructura base de sucursales, almacenes físicos/de tránsito
+ * y usuarios operativos por sucursal en el giro de reparación de computadoras:
+ * - Constante `ROLES_SUCURSAL` para aprovisionamiento de personal operativo.
+ * - Inicialización de sucursal matriz, almacén principal, almacén de
+ *   tránsito y asignación de sucursal a usuarios huérfanos
+ *   (`asegurarEstructuraBase`).
+ * - Alta transaccional de sucursales con almacén y cuentas base
+ *   (`crearSucursalConAlmacen` y `crearUsuariosBaseSucursal`).
+ * - Resolución de dominio de correo (`resolverDominioBase`) y garantía de
+ *   existencia de almacenes por sucursal o en tránsito
+ *   (`asegurarAlmacenDeSucursal` y `asegurarAlmacenTransito`).
+ */
+
 namespace Giros\ReparacionComputadoras\Services;
 
 use Giros\ReparacionComputadoras\Models\AlmacenTaller;
@@ -12,6 +30,10 @@ use Illuminate\Validation\ValidationException;
 
 class GestionAlmacenesTallerService
 {
+    // ------------------------------------------------------------------------
+    // Catálogo de roles operativos creados automáticamente por sucursal
+    // ------------------------------------------------------------------------
+
     public const ROLES_SUCURSAL = [
         'gerente' => 'Gerente',
         'subgerente' => 'Subgerente',
@@ -19,11 +41,20 @@ class GestionAlmacenesTallerService
         'mostrador' => 'Mostrador',
     ];
 
+    // ------------------------------------------------------------------------
+    // Inicialización de estructura base y creación de sucursales
+    // ------------------------------------------------------------------------
+
+    /**
+     * Garantiza la existencia de la sucursal matriz, su almacén principal, el
+     * almacén virtual de tránsito y la vinculación de usuarios sin sucursal.
+     */
     public function asegurarEstructuraBase(string $nombreMatriz = 'Sucursal Matriz', string $codigoMatriz = 'SUC-MATRIZ'): array
     {
         ContextoPropietarioTaller::conexion();
 
         return DB::connection('taller_rep_db')->transaction(function () use ($nombreMatriz, $codigoMatriz): array {
+            // Localizar sucursal matriz o la primera sucursal registrada para promoverla
             /** @var SucursalTaller|null $matriz */
             $matriz = SucursalTaller::query()
                 ->where('es_matriz', true)
@@ -54,6 +85,7 @@ class GestionAlmacenesTallerService
                 $matriz->update(['es_matriz' => true]);
             }
 
+            // Asegurar almacenes base y asignar la matriz a usuarios sin sucursal
             $almacenMatriz = $this->asegurarAlmacenDeSucursal($matriz, AlmacenTaller::TIPO_PRINCIPAL);
             $almacenTransito = $this->asegurarAlmacenTransito();
 
@@ -80,6 +112,7 @@ class GestionAlmacenesTallerService
     {
         ContextoPropietarioTaller::conexion();
 
+        // Validar nombre, código, marca de matriz y empresa
         $nombre = is_string($datos['nombre'] ?? null) ? trim((string) $datos['nombre']) : '';
         if ($nombre === '' || mb_strlen($nombre) > 150) {
             throw ValidationException::withMessages([
@@ -111,6 +144,7 @@ class GestionAlmacenesTallerService
                 ]);
             }
 
+            // Si la nueva sucursal será matriz, desmarcar matrices anteriores
             if ($esMatriz) {
                 SucursalTaller::query()->where('es_matriz', true)->update(['es_matriz' => false]);
             }
@@ -138,7 +172,14 @@ class GestionAlmacenesTallerService
         }, 3);
     }
 
+    // ------------------------------------------------------------------------
+    // Aprovisionamiento de usuarios y resolución de dominio
+    // ------------------------------------------------------------------------
+
     /**
+     * Genera las cuentas de usuario iniciales para cada rol de sucursal con
+     * contraseña temporal y cambio obligatorio en el primer acceso.
+     *
      * @return list<array{rol: string, name: string, email: string, password_temporal: string}>
      */
     public function crearUsuariosBaseSucursal(SucursalTaller $sucursal, int $empresaId = 1): array
@@ -150,6 +191,7 @@ class GestionAlmacenesTallerService
 
         $creados = [];
         foreach (self::ROLES_SUCURSAL as $rol => $etiquetaRol) {
+            // Garantizar correo único aun si ya existen cuentas previas con el mismo patrón
             $emailBase = "{$rol}.suc{$sucId}@{$dominio}";
             $email = $emailBase;
             $contador = 1;
@@ -183,6 +225,10 @@ class GestionAlmacenesTallerService
         return $creados;
     }
 
+    /**
+     * Obtiene el dominio base a partir del correo del propietario de la empresa,
+     * utilizando `canodevops.local` como valor por defecto.
+     */
     public function resolverDominioBase(int $empresaId = 1): string
     {
         $prop = UsuarioTaller::query()
@@ -202,6 +248,13 @@ class GestionAlmacenesTallerService
         return 'canodevops.local';
     }
 
+    // ------------------------------------------------------------------------
+    // Garantía de almacenes físicos y de tránsito
+    // ------------------------------------------------------------------------
+
+    /**
+     * Recupera o crea el almacén físico no virtual asociado a una sucursal.
+     */
     public function asegurarAlmacenDeSucursal(SucursalTaller $sucursal, string $tipo = AlmacenTaller::TIPO_SECUNDARIO): AlmacenTaller
     {
         /** @var AlmacenTaller|null $existente */
@@ -242,6 +295,10 @@ class GestionAlmacenesTallerService
         return $almacen;
     }
 
+    /**
+     * Recupera o crea el almacén virtual de traspaso/tránsito compartido para
+     * movimientos inter-almacén.
+     */
     public function asegurarAlmacenTransito(): AlmacenTaller
     {
         /** @var AlmacenTaller|null $transito */

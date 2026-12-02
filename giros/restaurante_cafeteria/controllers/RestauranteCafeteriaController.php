@@ -1,5 +1,22 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador Principal del Giro Restaurante / Cafetería
+ * (RestauranteCafeteriaController) — ERP Multitenant
+ * ============================================================================
+ * Gestiona la operación y configuración visual del módulo de restaurante y
+ * cafetería sobre la conexión dedicada `giro_restaurante_cafeteria`:
+ * - Resolución y validación de empresa activa, vigencia de licencia y giro
+ *   (`resolverEmpresaActiva`) y obtención de plantilla (`resolverTemplate`).
+ * - Panel principal con mesas, recetas/platillos, comandas/KDS y promociones
+ *   (`index`).
+ * - Alta de mesas (`storeMesa`), alta y alternancia de estado de recetas
+ *   (`storeReceta`, `toggleReceta`), apertura y actualización de comandas
+ *   (`storeComanda`, `actualizarComanda`) y alta/alternancia de promociones
+ *   (`storePromocion`, `togglePromocion`).
+ */
+
 namespace Giros\RestauranteCafeteria\Controllers;
 
 use App\Http\Controllers\Controller;
@@ -12,6 +29,14 @@ use Illuminate\View\View;
 
 class RestauranteCafeteriaController extends Controller
 {
+    // ------------------------------------------------------------------------
+    // Resolución de empresa activa y plantilla de configuración
+    // ------------------------------------------------------------------------
+
+    /**
+     * Resuelve la empresa del usuario autenticado y verifica que esté activa,
+     * no suspendida por morosidad y pertenezca al giro `restaurante_cafeteria`.
+     */
     private function resolverEmpresaActiva(Request $request): Empresa
     {
         $user = $request->user();
@@ -32,6 +57,10 @@ class RestauranteCafeteriaController extends Controller
         return $empresa;
     }
 
+    /**
+     * Obtiene la configuración de plantilla activa para la empresa o, en su
+     * defecto, la plantilla de plataforma o los valores por defecto.
+     */
     private function resolverTemplate(Empresa $empresa): TemplateConfiguracion
     {
         return TemplateConfiguracion::query()
@@ -47,12 +76,21 @@ class RestauranteCafeteriaController extends Controller
             ?? new TemplateConfiguracion(TemplateConfiguracion::defaultsPlataforma());
     }
 
+    // ------------------------------------------------------------------------
+    // Vista principal del tablero operativo
+    // ------------------------------------------------------------------------
+
+    /**
+     * Carga mesas, recetas, comandas recientes y promociones para renderizar la
+     * vista principal del giro.
+     */
     public function index(Request $request): View
     {
         $empresa = $this->resolverEmpresaActiva($request);
         $template = $this->resolverTemplate($empresa);
         $conn = DB::connection('giro_restaurante_cafeteria');
 
+        // Consultar catálogos y registros operativos de la empresa activa
         $mesas = $conn->table('mesas_restaurante')
             ->where('empresa_id', $empresa->id)
             ->orderBy('id')
@@ -89,6 +127,13 @@ class RestauranteCafeteriaController extends Controller
         ]);
     }
 
+    // ------------------------------------------------------------------------
+    // Gestión de mesas del salón
+    // ------------------------------------------------------------------------
+
+    /**
+     * Registra una nueva mesa disponible y activa en el salón del restaurante.
+     */
     public function storeMesa(Request $request): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
@@ -110,6 +155,14 @@ class RestauranteCafeteriaController extends Controller
         return redirect()->route('giro.restaurante.index')->with('status', 'Mesa registrada.');
     }
 
+    // ------------------------------------------------------------------------
+    // Gestión de recetas y platillos
+    // ------------------------------------------------------------------------
+
+    /**
+     * Registra una nueva receta o platillo con costos, precio de venta e imagen
+     * opcional almacenada en el disco público de la empresa.
+     */
     public function storeReceta(Request $request): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
@@ -138,6 +191,9 @@ class RestauranteCafeteriaController extends Controller
         return redirect()->route('giro.restaurante.index')->with('status', 'Receta / platillo guardado.');
     }
 
+    /**
+     * Alterna el estado activo/inactivo de una receta perteneciente a la empresa.
+     */
     public function toggleReceta(Request $request, int $recetaId): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
@@ -155,6 +211,14 @@ class RestauranteCafeteriaController extends Controller
         return redirect()->route('giro.restaurante.index')->with('status', 'Estado de receta actualizado.');
     }
 
+    // ------------------------------------------------------------------------
+    // Gestión de comandas y flujo KDS
+    // ------------------------------------------------------------------------
+
+    /**
+     * Abre una nueva comanda en estado `abierta` validando que el folio no esté
+     * duplicado dentro de la empresa.
+     */
     public function storeComanda(Request $request): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
@@ -189,6 +253,9 @@ class RestauranteCafeteriaController extends Controller
         return redirect()->route('giro.restaurante.index')->with('status', 'Comanda abierta en comandero/KDS.');
     }
 
+    /**
+     * Actualiza el estado operativo de una comanda existente en la empresa.
+     */
     public function actualizarComanda(Request $request, int $comandaId): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
@@ -212,6 +279,13 @@ class RestauranteCafeteriaController extends Controller
         return redirect()->route('giro.restaurante.index')->with('status', 'Estado de comanda actualizado.');
     }
 
+    // ------------------------------------------------------------------------
+    // Gestión de promociones y combos
+    // ------------------------------------------------------------------------
+
+    /**
+     * Crea una nueva promoción o combo activo para el restaurante.
+     */
     public function storePromocion(Request $request): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);
@@ -236,6 +310,9 @@ class RestauranteCafeteriaController extends Controller
         return redirect()->route('giro.restaurante.index')->with('status', 'Promoción / combo de restaurante guardado.');
     }
 
+    /**
+     * Alterna el estado activo/inactivo de una promoción o combo de la empresa.
+     */
     public function togglePromocion(Request $request, int $promocionId): RedirectResponse
     {
         $empresa = $this->resolverEmpresaActiva($request);

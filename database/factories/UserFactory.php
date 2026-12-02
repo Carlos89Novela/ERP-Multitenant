@@ -1,5 +1,13 @@
 <?php
 
+/**
+ * ============================================================================
+ * Factory de Usuario (UserFactory) — ERP Multitenant
+ * ============================================================================
+ * Define el estado predeterminado y los estados modificadores para generar
+ * instancias de prueba del modelo `User` mediante Eloquent Factories y Faker.
+ */
+
 namespace Database\Factories;
 
 use App\Models\User;
@@ -12,13 +20,22 @@ use Illuminate\Support\Str;
  */
 class UserFactory extends Factory
 {
+    // ------------------------------------------------------------------------
+    // Propiedad compartida de contraseña para pruebas y seeders
+    // ------------------------------------------------------------------------
+
     /**
-     * The current password being used by the factory.
+     * Contraseña hasheada reutilizada entre instancias generadas en el ciclo
+     * actual para evitar recalcular el hash repetidamente.
      */
     protected static ?string $password;
 
+    // ------------------------------------------------------------------------
+    // Definición del estado base y estados modificadores
+    // ------------------------------------------------------------------------
+
     /**
-     * Define the model's default state.
+     * Define los atributos por defecto de un usuario de prueba.
      *
      * @return array<string, mixed>
      */
@@ -34,7 +51,7 @@ class UserFactory extends Factory
     }
 
     /**
-     * Indicate that the model's email address should be unverified.
+     * Indica que el correo electrónico del usuario debe quedar sin verificar.
      */
     public function unverified(): static
     {

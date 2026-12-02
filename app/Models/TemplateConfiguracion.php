@@ -1,13 +1,37 @@
 <?php
 
+/**
+ * ============================================================================
+ * Modelo TemplateConfiguracion — ERP Multitenant
+ * ============================================================================
+ * Almacena la configuración de identidad y apariencia visual (fuentes, tamaño
+ * base, paleta de colores, superficies, fondos, íconos, logotipo y radios de
+ * borde) según el ámbito (`plataforma` o `empresa`), empresa, sucursal, giro
+ * comercial o rol, además de proveer los valores predeterminados del sistema.
+ */
+
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
 class TemplateConfiguracion extends Model
 {
+    // ------------------------------------------------------------------------
+    // Configuración de tabla, asignación masiva y casts
+    // ------------------------------------------------------------------------
+
+    /**
+     * Tabla asociada al modelo en la base de datos.
+     *
+     * @var string
+     */
     protected $table = 'template_configuraciones';
 
+    /**
+     * Atributos permitidos para asignación masiva.
+     *
+     * @var list<string>
+     */
     protected $fillable = [
         'mostrar_carrusel_publico',
         'icono_predeterminado',
@@ -37,11 +61,26 @@ class TemplateConfiguracion extends Model
         'actualizado_por_id',
     ];
 
+    /**
+     * Conversión de tipos para tamaño tipográfico y estado activo.
+     *
+     * @return array<string, string>
+     */
     protected $casts = [
         'tamano_base_px' => 'integer',
         'activo' => 'boolean',
     ];
 
+    // ------------------------------------------------------------------------
+    // Valores predeterminados de la plataforma
+    // ------------------------------------------------------------------------
+
+    /**
+     * Retorna el arreglo base de configuración visual para la consola de
+     * plataforma y respaldos cuando no existe un registro personalizado.
+     *
+     * @return array<string, mixed>
+     */
     public static function defaultsPlataforma(): array
     {
         return [

@@ -1,19 +1,43 @@
 <?php
 
+/**
+ * ============================================================================
+ * Migración de Configuraciones de Template y Bloques de Página — ERP Multitenant
+ * ============================================================================
+ * Crea las tablas de personalización visual y composición de vistas por empresa:
+ * - `template_configuraciones`: tipografías, tamaños, colores, superficies,
+ *   fondos, estilo de íconos, bordes y auditoría por empresa/sucursal/giro/rol.
+ * - `pagina_bloques`: bloques configurables por contexto de ruta, visibilidad,
+ *   orden, acciones y roles permitidos.
+ */
+
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // ------------------------------------------------------------------------
+    // Creación de tablas `template_configuraciones` y `pagina_bloques` (up)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Ejecuta la migración creando las tablas `template_configuraciones` y
+     * `pagina_bloques`.
+     */
     public function up(): void
     {
+        // Configuración visual y de tema por empresa, sucursal, giro o rol
         Schema::create('template_configuraciones', function (Blueprint $table) {
             $table->id();
+
+            // Alcance organizacional y de contexto
             $table->foreignId('empresa_id')->constrained('empresas')->cascadeOnDelete();
             $table->foreignId('sucursal_id')->nullable()->constrained('sucursales')->nullOnDelete();
             $table->string('giro_comercial', 60)->nullable();
             $table->string('rol', 40)->nullable();
+
+            // Tipografía y paleta cromática
             $table->string('fuente_primaria', 100)->default('Inter, system-ui, sans-serif');
             $table->string('fuente_secundaria', 100)->default('JetBrains Mono, monospace');
             $table->unsignedTinyInteger('tamano_base_px')->default(14);
@@ -26,6 +50,8 @@ return new class extends Migration
             $table->string('color_texto_principal', 30)->default('#f4f4f5');
             $table->string('color_texto_secundario', 30)->default('#a1a1aa');
             $table->string('color_borde', 30)->default('#27272a');
+
+            // Fondos, íconos, bordes, estado y auditoría
             $table->string('tipo_fondo', 20)->default('solido');
             $table->string('valor_fondo', 500)->nullable();
             $table->string('estilo_icono', 30)->default('heroicons');
@@ -35,17 +61,24 @@ return new class extends Migration
             $table->timestamps();
         });
 
+        // Bloques configurables por contexto de ruta dentro de cada empresa
         Schema::create('pagina_bloques', function (Blueprint $table) {
             $table->id();
+
+            // Alcance y contexto de visualización
             $table->foreignId('empresa_id')->constrained('empresas')->cascadeOnDelete();
             $table->string('giro_comercial', 60)->nullable();
             $table->string('contexto_ruta', 120);
             $table->string('clave_bloque', 80);
+
+            // Presentación y navegación del bloque
             $table->string('titulo', 140);
             $table->string('subtitulo', 255)->nullable();
             $table->string('icono', 80)->nullable();
             $table->string('ruta_destino', 140)->nullable();
             $table->string('texto_accion', 80)->nullable();
+
+            // Ordenamiento, visibilidad y control por roles
             $table->unsignedSmallInteger('orden')->default(10);
             $table->boolean('visible')->default(true);
             $table->json('roles_permitidos')->nullable();
@@ -53,6 +86,14 @@ return new class extends Migration
         });
     }
 
+    // ------------------------------------------------------------------------
+    // Reversión de migración (down)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Revierte la migración eliminando `pagina_bloques` y
+     * `template_configuraciones`.
+     */
     public function down(): void
     {
         Schema::dropIfExists('pagina_bloques');

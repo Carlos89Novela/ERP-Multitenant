@@ -1,11 +1,39 @@
 <?php
 
+/**
+ * ============================================================================
+ * Migración de Esquema de Sucursales, Almacenes e Inventario del Taller
+ * ============================================================================
+ * Crea y revierte de forma idempotente sobre la conexión dinámica
+ * `taller_rep_db` (resuelta mediante `ContextoPropietarioTaller`) las tablas
+ * que soportan la operación multisucursal y de inventario del taller de
+ * reparación de computadoras:
+ * - Estructura organizacional: `sucursales_taller` y `almacenes_taller`.
+ * - Catálogo de refacciones: `categorias_refaccion_taller` y
+ *   `productos_taller`.
+ * - Control de existencias y kárdex: `existencias_almacen_taller` y
+ *   `movimientos_inventario_taller`.
+ * - Entradas/recepciones: `recepciones_inventario_taller` y
+ *   `recepcion_inventario_taller_detalles`.
+ * - Reservas para órdenes: `reservas_inventario_taller`.
+ * - Transferencias entre almacenes: `transferencias_inventario_taller` y
+ *   `transferencia_inventario_taller_detalles`.
+ */
+
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    // ------------------------------------------------------------------------
+    // Resolución dinámica de conexión `taller_rep_db`
+    // ------------------------------------------------------------------------
+
+    /**
+     * Configura y purga la conexión `taller_rep_db` apuntando a la base de
+     * datos resuelta por `ContextoPropietarioTaller`.
+     */
     private function conn(): string
     {
         $dbCfg = config('database.connections.mysql', []);
@@ -16,10 +44,20 @@ return new class extends Migration
         return 'taller_rep_db';
     }
 
+    // ------------------------------------------------------------------------
+    // Creación de tablas del esquema de almacenes e inventario (up)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Ejecuta la migración creando las tablas de sucursales, almacenes,
+     * catálogo, existencias, movimientos, recepciones, reservas y
+     * transferencias si aún no existen.
+     */
     public function up(): void
     {
         $schema = Schema::connection($this->conn());
 
+        // 1. Sucursales del taller
         if (! $schema->hasTable('sucursales_taller')) {
             $schema->create('sucursales_taller', function (Blueprint $table): void {
                 $table->id();
@@ -32,6 +70,7 @@ return new class extends Migration
             });
         }
 
+        // 2. Almacenes físicos y virtuales asociados o no a sucursal
         if (! $schema->hasTable('almacenes_taller')) {
             $schema->create('almacenes_taller', function (Blueprint $table): void {
                 $table->id();
@@ -52,6 +91,7 @@ return new class extends Migration
             });
         }
 
+        // 3. Categorías de refacciones y artículos del taller
         if (! $schema->hasTable('categorias_refaccion_taller')) {
             $schema->create('categorias_refaccion_taller', function (Blueprint $table): void {
                 $table->id();
@@ -63,6 +103,7 @@ return new class extends Migration
             });
         }
 
+        // 4. Catálogo de productos y refacciones
         if (! $schema->hasTable('productos_taller')) {
             $schema->create('productos_taller', function (Blueprint $table): void {
                 $table->id();
@@ -81,6 +122,7 @@ return new class extends Migration
             });
         }
 
+        // 5. Existencias, reservas y costo promedio por almacén y producto
         if (! $schema->hasTable('existencias_almacen_taller')) {
             $schema->create('existencias_almacen_taller', function (Blueprint $table): void {
                 $table->id();
@@ -101,6 +143,7 @@ return new class extends Migration
             });
         }
 
+        // 6. Kárdex y trazabilidad de movimientos de inventario
         if (! $schema->hasTable('movimientos_inventario_taller')) {
             $schema->create('movimientos_inventario_taller', function (Blueprint $table): void {
                 $table->id();
@@ -130,6 +173,7 @@ return new class extends Migration
             });
         }
 
+        // 7. Encabezado de recepciones y entradas de inventario
         if (! $schema->hasTable('recepciones_inventario_taller')) {
             $schema->create('recepciones_inventario_taller', function (Blueprint $table): void {
                 $table->id();
@@ -150,6 +194,7 @@ return new class extends Migration
             });
         }
 
+        // 8. Partidas o detalles de cada recepción de inventario
         if (! $schema->hasTable('recepcion_inventario_taller_detalles')) {
             $schema->create('recepcion_inventario_taller_detalles', function (Blueprint $table): void {
                 $table->id();
@@ -168,6 +213,7 @@ return new class extends Migration
             });
         }
 
+        // 9. Reservas de refacciones asociadas a órdenes de reparación
         if (! $schema->hasTable('reservas_inventario_taller')) {
             $schema->create('reservas_inventario_taller', function (Blueprint $table): void {
                 $table->id();
@@ -195,6 +241,7 @@ return new class extends Migration
             });
         }
 
+        // 10. Encabezado de transferencias entre almacenes (con tránsito opcional)
         if (! $schema->hasTable('transferencias_inventario_taller')) {
             $schema->create('transferencias_inventario_taller', function (Blueprint $table): void {
                 $table->id();
@@ -230,6 +277,7 @@ return new class extends Migration
             });
         }
 
+        // 11. Cantidades solicitadas, despachadas y recibidas por línea de transferencia
         if (! $schema->hasTable('transferencia_inventario_taller_detalles')) {
             $schema->create('transferencia_inventario_taller_detalles', function (Blueprint $table): void {
                 $table->id();
@@ -252,6 +300,14 @@ return new class extends Migration
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Reversión de migración sobre `taller_rep_db` (down)
+    // ------------------------------------------------------------------------
+
+    /**
+     * Revierte la migración eliminando las tablas creadas en orden inverso de
+     * dependencias de claves foráneas.
+     */
     public function down(): void
     {
         $schema = Schema::connection($this->conn());

@@ -3,9 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>POS / Mostrador — {{ $empresa->nombre ?? 'Taller de Cómputo' }}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
+<title>POS / Mostrador — {{ $empresa->nombre ?? 'Taller de Cómputo' }}</title>
+<style>
         :root {
             --taller-font: {{ $configInternas['fuente_familia'] ?? 'Inter, system-ui, -apple-system, sans-serif' }};
             --taller-primary: {{ $configInternas['color_primario'] ?? '#161c6f' }};
@@ -45,12 +44,266 @@
             .taller-card, .taller-surface { background: #fff !important; color: #000 !important; border-color: #ccc !important; }
         }
     </style>
+    @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="min-h-screen antialiased">
 <div class="min-h-screen flex flex-col md:flex-row">
     @include('taller_computadoras::partials.sidebar_taller')
 
     <main class="flex-1 min-w-0 p-4 md:p-6 space-y-5 overflow-y-auto">
+
+@php
+    $turnoAct = $turnoActivo ?? null;
+    $resumenAct = $resumenTurnoActivo ?? null;
+    $denoms = $denominacionesMx ?? [];
+    $almActual = $almacenSeleccionadoId ?? ($almacenId ?? null);
+@endphp
+
+<div class="taller-card p-3 mb-4 flex flex-wrap items-center justify-between gap-3 no-print" style="border-color: var(--taller-border);">
+    <div class="flex flex-wrap items-center gap-3 text-xs">
+        @if($turnoAct)
+            <span class="px-2.5 py-1 rounded-full font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                Turno Abierto: {{ $turnoAct->folio_turno }} ({{ $turnoAct->nombre_turno }})
+            </span>
+            <span style="color: var(--taller-muted);">
+                Fondo: <strong class="text-zinc-200">${{ number_format((float)$turnoAct->fondo_inicial, 2) }}</strong>
+            </span>
+            @if($resumenAct)
+                <span style="color: var(--taller-muted);">
+                    Efectivo esperado: <strong class="text-zinc-200">${{ number_format((float)$resumenAct['efectivo_esperado'], 2) }}</strong>
+                </span>
+                <span style="color: var(--taller-muted);">
+                    Ventas turno: <strong class="text-zinc-200">{{ $resumenAct['ventas_count'] }}</strong> (${{ number_format((float)$resumenAct['total_neto_vendido'], 2) }})
+                </span>
+            @endif
+        @else
+            <span class="px-2.5 py-1 rounded-full font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                Sin turno abierto en esta caja
+            </span>
+            <span style="color: var(--taller-muted);">Abre el turno e ingresa el fondo inicial para operar.</span>
+        @endif
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+        @if(! $turnoAct)
+            <button type="button" onclick="abrirModalTurno('abrir')" class="px-3 py-1.5 rounded-lg font-semibold text-white" style="background-color: var(--taller-primary);">
+                Abrir turno / Ingresar fondo
+            </button>
+        @else
+            <button type="button" onclick="abrirModalTurno('X')" class="px-3 py-1.5 rounded-lg font-semibold taller-surface hover:opacity-90">
+                Corte X (Parcial)
+            </button>
+            <button type="button" onclick="abrirModalTurno('Z')" class="px-3 py-1.5 rounded-lg font-semibold bg-rose-600 text-white hover:bg-rose-500">
+                Corte Z (Cierre de turno)
+            </button>
+        @endif
+    </div>
+</div>
+
+{{-- Modal Apertura de Turno / Fondo --}}
+<div id="modalAbrirTurnoPos" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4 no-print">
+    <div class="taller-card w-full max-w-2xl p-5 max-h-[90vh] overflow-y-auto space-y-4">
+        <div class="flex items-center justify-between border-b pb-3" style="border-color: var(--taller-border);">
+            <div>
+                <h3 class="text-base font-bold">Apertura de Turno e Ingreso de Fondo</h3>
+                <p class="text-xs" style="color: var(--taller-muted);">Captura billetes y monedas del fondo inicial en caja.</p>
+            </div>
+            <button type="button" onclick="cerrarModalesTurno()" class="text-xs px-2.5 py-1 rounded taller-surface">Cerrar</button>
+        </div>
+
+        <form method="POST" action="{{ route('taller.computadoras.pos.turnos.abrir') }}" class="space-y-4">
+            @csrf
+            <input type="hidden" name="almacen_id" value="{{ $almActual }}">
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                    <label class="block mb-1 font-medium">Turno</label>
+                    <select name="nombre_turno" class="taller-input w-full px-2.5 py-1.5">
+                        <option value="Matutino">Matutino</option>
+                        <option value="Vespertino">Vespertino</option>
+                        <option value="Nocturno">Nocturno</option>
+                        <option value="General">General</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block mb-1 font-medium">Total Fondo Contado ($)</label>
+                    <input type="text" id="totalFondoCalculado" readonly value="$0.00" class="taller-input w-full px-2.5 py-1.5 font-mono font-bold text-emerald-400">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                @foreach($denoms as $d)
+                    <div class="p-2 rounded taller-surface">
+                        <div class="font-medium mb-1">{{ $d['etiqueta'] }}</div>
+                        <input type="number" min="0" step="1" value="0"
+                               name="denominaciones[{{ $d['clave'] }}]"
+                               data-valor="{{ $d['valor'] }}"
+                               data-group="abrir"
+                               oninput="recalcularArqueo('abrir')"
+                               class="taller-input w-full px-2 py-1 font-mono text-right">
+                    </div>
+                @endforeach
+            </div>
+
+            <div class="text-xs">
+                <label class="block mb-1 font-medium">Observaciones de apertura (opcional)</label>
+                <input type="text" name="observaciones_apertura" placeholder="Ej. Cambio inicial en caja" class="taller-input w-full px-2.5 py-1.5">
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="cerrarModalesTurno()" class="px-3 py-1.5 rounded-lg text-xs taller-surface">Cancelar</button>
+                <button type="submit" class="px-4 py-1.5 rounded-lg text-xs font-semibold text-white" style="background-color: var(--taller-primary);">
+                    Confirmar apertura y fondo
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{-- Modal Corte X y Corte Z --}}
+<div id="modalCorteTurnoPos" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4 no-print">
+    <div class="taller-card w-full max-w-2xl p-5 max-h-[90vh] overflow-y-auto space-y-4">
+        <div class="flex items-center justify-between border-b pb-3" style="border-color: var(--taller-border);">
+            <div>
+                <h3 id="tituloModalCorte" class="text-base font-bold">Corte de Caja</h3>
+                <p id="subtituloModalCorte" class="text-xs" style="color: var(--taller-muted);"></p>
+            </div>
+            <button type="button" onclick="cerrarModalesTurno()" class="text-xs px-2.5 py-1 rounded taller-surface">Cerrar</button>
+        </div>
+
+        @if($resumenAct)
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div class="p-2.5 rounded taller-surface">
+                    <div style="color: var(--taller-muted);">Fondo Inicial</div>
+                    <div class="font-mono font-bold mt-0.5">${{ number_format((float)$resumenAct['fondo_inicial'], 2) }}</div>
+                </div>
+                <div class="p-2.5 rounded taller-surface">
+                    <div style="color: var(--taller-muted);">Ventas Efectivo</div>
+                    <div class="font-mono font-bold mt-0.5">${{ number_format((float)$resumenAct['ventas_efectivo'], 2) }}</div>
+                </div>
+                <div class="p-2.5 rounded taller-surface">
+                    <div style="color: var(--taller-muted);">Servicios / Accesorios</div>
+                    <div class="font-mono font-bold mt-0.5">
+                        ${{ number_format((float)$resumenAct['servicios']['subtotal'], 2) }} / ${{ number_format((float)$resumenAct['accesorios']['subtotal'], 2) }}
+                    </div>
+                </div>
+                <div class="p-2.5 rounded taller-surface">
+                    <div style="color: var(--taller-muted);">Promos / Descuentos</div>
+                    <div class="font-mono font-bold text-amber-300 mt-0.5">-${{ number_format((float)$resumenAct['total_descuentos_promociones'], 2) }}</div>
+                </div>
+            </div>
+        @endif
+
+        <form method="POST" action="{{ route('taller.computadoras.pos.cortes.store') }}" class="space-y-4">
+            @csrf
+            <input type="hidden" name="almacen_id" value="{{ $almActual }}">
+            <input type="hidden" id="inputTipoCorte" name="tipo_corte" value="X">
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div class="p-2.5 rounded taller-surface">
+                    <div style="color: var(--taller-muted);">Efectivo Esperado</div>
+                    <div id="lblEfectivoEsperadoCorte" class="font-mono font-bold text-sm mt-0.5"
+                         data-esperado="{{ $resumenAct['efectivo_esperado'] ?? 0 }}">
+                        ${{ number_format((float)($resumenAct['efectivo_esperado'] ?? 0), 2) }}
+                    </div>
+                </div>
+                <div class="p-2.5 rounded taller-surface">
+                    <div style="color: var(--taller-muted);">Efectivo Contado</div>
+                    <div id="lblEfectivoContadoCorte" class="font-mono font-bold text-sm text-sky-400 mt-0.5">$0.00</div>
+                </div>
+                <div class="p-2.5 rounded taller-surface">
+                    <div style="color: var(--taller-muted);">Diferencia</div>
+                    <div id="lblDiferenciaCorte" class="font-mono font-bold text-sm mt-0.5">-$0.00</div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                @foreach($denoms as $d)
+                    <div class="p-2 rounded taller-surface">
+                        <div class="font-medium mb-1">{{ $d['etiqueta'] }}</div>
+                        <input type="number" min="0" step="1" value="0"
+                               name="denominaciones[{{ $d['clave'] }}]"
+                               data-valor="{{ $d['valor'] }}"
+                               data-group="corte"
+                               oninput="recalcularArqueo('corte')"
+                               class="taller-input w-full px-2 py-1 font-mono text-right">
+                    </div>
+                @endforeach
+            </div>
+
+            <div class="text-xs">
+                <label class="block mb-1 font-medium">Observaciones del corte (opcional)</label>
+                <input type="text" name="observaciones" placeholder="Notas de arqueo o cierre" class="taller-input w-full px-2.5 py-1.5">
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="cerrarModalesTurno()" class="px-3 py-1.5 rounded-lg text-xs taller-surface">Cancelar</button>
+                <button type="submit" id="btnSubmitCorte" class="px-4 py-1.5 rounded-lg text-xs font-semibold text-white" style="background-color: var(--taller-primary);">
+                    Emitir corte y ver ticket
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function abrirModalTurno(modo) {
+    cerrarModalesTurno();
+    if (modo === 'abrir') {
+        const m = document.getElementById('modalAbrirTurnoPos');
+        if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
+        recalcularArqueo('abrir');
+        return;
+    }
+    const mc = document.getElementById('modalCorteTurnoPos');
+    const inpTipo = document.getElementById('inputTipoCorte');
+    const tit = document.getElementById('tituloModalCorte');
+    const sub = document.getElementById('subtituloModalCorte');
+    if (inpTipo) inpTipo.value = modo;
+    if (tit) tit.textContent = modo === 'Z' ? 'Corte Z — Cierre Definitivo de Turno' : 'Corte X — Arqueo Parcial de Turno';
+    if (sub) sub.textContent = modo === 'Z'
+        ? 'Cierra el turno e imprime desglose por servicios, accesorios y promociones.'
+        : 'Consulta parcial sin cerrar el turno actual.';
+    if (mc) { mc.classList.remove('hidden'); mc.classList.add('flex'); }
+    recalcularArqueo('corte');
+}
+
+function cerrarModalesTurno() {
+    ['modalAbrirTurnoPos', 'modalCorteTurnoPos'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) { el.classList.add('hidden'); el.classList.remove('flex'); }
+    });
+}
+
+function recalcularArqueo(grupo) {
+    const inputs = document.querySelectorAll('input[data-group="' + grupo + '"]');
+    let total = 0;
+    inputs.forEach(function(inp) {
+        const cant = Math.max(0, parseInt(inp.value || '0', 10) || 0);
+        const val = parseFloat(inp.dataset.valor || '0') || 0;
+        total += cant * val;
+    });
+    total = Math.round(total * 100) / 100;
+    const fmt = '$' + total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    if (grupo === 'abrir') {
+        const out = document.getElementById('totalFondoCalculado');
+        if (out) out.value = fmt;
+    } else if (grupo === 'corte') {
+        const espEl = document.getElementById('lblEfectivoEsperadoCorte');
+        const contEl = document.getElementById('lblEfectivoContadoCorte');
+        const difEl = document.getElementById('lblDiferenciaCorte');
+        const esperado = parseFloat(espEl ? (espEl.dataset.esperado || '0') : '0') || 0;
+        const dif = Math.round((total - esperado) * 100) / 100;
+        if (contEl) contEl.textContent = fmt;
+        if (difEl) {
+            const sign = dif > 0 ? '+' : (dif < 0 ? '-' : '');
+            difEl.textContent = sign + '$' + Math.abs(dif).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            difEl.className = 'font-mono font-bold text-sm mt-0.5 ' + (dif === 0 ? 'text-emerald-400' : (dif > 0 ? 'text-sky-400' : 'text-rose-400'));
+        }
+    }
+}
+</script>
         @php
             $cntPorRecibir = count($ordenesPendientesRecepcion ?? []);
             $cntPorEntregar = count($ordenesListasParaEntrega ?? []);
@@ -94,7 +347,7 @@
             <div class="rounded-lg border border-emerald-500/50 bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2 no-print">
                 <span>{{ session('success') }}</span>
                 @if ($ventaActiva)
-                    <button type="button" onclick="window.print()" class="px-3 py-1 rounded bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500">
+                    <button type="button" onclick="window.open('{{ route('taller.computadoras.pos.ticket.termico', ['ventaId' => $ventaActiva->id]) }}', 'ticketTermico', 'width=420,height=680')" class="px-3 py-1 rounded bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500">
                         Imprimir ticket {{ $ventaActiva->folio }}
                     </button>
                 @endif
@@ -122,7 +375,7 @@
                         </p>
                     </div>
                     <div class="flex items-center gap-2 no-print">
-                        <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style="background-color: var(--taller-primary);">
+                        <button type="button" onclick="window.open('{{ route('taller.computadoras.pos.ticket.termico', ['ventaId' => $ventaActiva->id]) }}', 'ticketTermico', 'width=420,height=680')" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style="background-color: var(--taller-primary);">
                             Imprimir
                         </button>
                         <a href="{{ route('taller.computadoras.pos', ['almacen_id' => $almacenSeleccionadoId]) }}" class="px-3 py-1.5 rounded-lg text-xs taller-surface">
@@ -165,6 +418,8 @@
                         <span>Cambio: <strong class="font-mono text-emerald-400">${{ number_format((float)$ventaActiva->cambio, 2) }}</strong></span>
                     @endif
                 </div>
+            
+                
             </section>
         @endif
 
@@ -541,21 +796,55 @@
                             </div>
                             <div>
                                 <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">Régimen Fiscal *</label>
-                                <select name="fiscal_regimen" class="taller-input w-full px-2 py-1.5">
+                                                                <select name="fiscal_regimen" class="taller-input w-full px-2 py-1.5">
                                     <option value="601 - General de Ley Personas Morales">601 - General de Ley Personas Morales</option>
+                                    <option value="603 - Personas Morales con Fines no Lucrativos">603 - Personas Morales con Fines no Lucrativos</option>
+                                    <option value="605 - Sueldos y Salarios">605 - Sueldos y Salarios e Ingresos Asimilados</option>
+                                    <option value="606 - Arrendamiento">606 - Arrendamiento</option>
+                                    <option value="607 - Enajenación o Adquisición de Bienes">607 - Enajenación o Adquisición de Bienes</option>
+                                    <option value="608 - Demás ingresos">608 - Demás ingresos</option>
+                                    <option value="610 - Residentes en el Extranjero">610 - Residentes en el Extranjero sin Estab. Perm.</option>
+                                    <option value="611 - Ingresos por Dividendos">611 - Ingresos por Dividendos</option>
                                     <option value="612 - Personas Físicas con Actividades Empresariales">612 - Act. Empresariales y Profesionales</option>
-                                    <option value="626 - Régimen Simplificado de Confianza">626 - RESICO</option>
-                                    <option value="605 - Sueldos y Salarios">605 - Sueldos y Salarios</option>
+                                    <option value="614 - Ingresos por intereses">614 - Ingresos por intereses</option>
+                                    <option value="615 - Obtención de premios">615 - Ingresos por obtención de premios</option>
                                     <option value="616 - Sin obligaciones fiscales">616 - Sin obligaciones fiscales</option>
+                                    <option value="620 - Sociedades Cooperativas de Producción">620 - Sociedades Cooperativas de Producción</option>
+                                    <option value="621 - Incorporación Fiscal">621 - Incorporación Fiscal</option>
+                                    <option value="622 - Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras">622 - Actividades Agrícolas, Ganaderas, Silvícolas y Pesqueras</option>
+                                    <option value="623 - Opcional para Grupos de Sociedades">623 - Opcional para Grupos de Sociedades</option>
+                                    <option value="624 - Coordinados">624 - Coordinados</option>
+                                    <option value="625 - Plataformas Tecnológicas">625 - Plataformas Tecnológicas</option>
+                                    <option value="626 - Régimen Simplificado de Confianza">626 - RESICO</option>
                                 </select>
                             </div>
                             <div>
                                 <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">Uso de CFDI *</label>
-                                <select name="fiscal_uso_cfdi" class="taller-input w-full px-2 py-1.5">
-                                    <option value="G03 - Gastos en general">G03 - Gastos en general</option>
-                                    <option value="I04 - Equipo de cómputo y accesorios">I04 - Equipo de cómputo y accesorios</option>
+                                                                <select name="fiscal_uso_cfdi" class="taller-input w-full px-2 py-1.5">
                                     <option value="G01 - Adquisición de mercancías">G01 - Adquisición de mercancías</option>
+                                    <option value="G02 - Devoluciones, descuentos o bonificaciones">G02 - Devoluciones, descuentos o bonificaciones</option>
+                                    <option value="G03 - Gastos en general" selected>G03 - Gastos en general</option>
+                                    <option value="I01 - Construcciones">I01 - Construcciones</option>
+                                    <option value="I02 - Mobiliario y equipo de inversión">I02 - Mobiliario y equipo de inversión</option>
+                                    <option value="I03 - Equipo de transporte">I03 - Equipo de transporte</option>
+                                    <option value="I04 - Equipo de cómputo y accesorios">I04 - Equipo de cómputo y accesorios</option>
+                                    <option value="I05 - Dados, troqueles, moldes, matrices y herramental">I05 - Dados, troqueles, moldes, matrices y herramental</option>
+                                    <option value="I06 - Comunicaciones telefónicas">I06 - Comunicaciones telefónicas</option>
+                                    <option value="I07 - Comunicaciones satelitales">I07 - Comunicaciones satelitales</option>
+                                    <option value="I08 - Otra maquinaria y equipo">I08 - Otra maquinaria y equipo</option>
+                                    <option value="D01 - Honorarios médicos, dentales y gastos hospitalarios">D01 - Honorarios médicos, dentales y gastos hospitalarios</option>
+                                    <option value="D02 - Gastos médicos por incapacidad o discapacidad">D02 - Gastos médicos por incapacidad o discapacidad</option>
+                                    <option value="D03 - Gastos funerales">D03 - Gastos funerales</option>
+                                    <option value="D04 - Donativos">D04 - Donativos</option>
+                                    <option value="D05 - Intereses reales por créditos hipotecarios">D05 - Intereses reales por créditos hipotecarios</option>
+                                    <option value="D06 - Aportaciones complementarias de retiro / SAR">D06 - Aportaciones complementarias de retiro / SAR</option>
+                                    <option value="D07 - Primas por seguros de gastos médicos">D07 - Primas por seguros de gastos médicos</option>
+                                    <option value="D08 - Gastos de transportación escolar obligatoria">D08 - Gastos de transportación escolar obligatoria</option>
+                                    <option value="D09 - Depósitos en cuentas para el ahorro / pensiones">D09 - Depósitos en cuentas para el ahorro / pensiones</option>
+                                    <option value="D10 - Pagos por servicios educativos">D10 - Pagos por servicios educativos</option>
                                     <option value="S01 - Sin efectos fiscales">S01 - Sin efectos fiscales</option>
+                                    <option value="CP01 - Pagos">CP01 - Pagos</option>
+                                    <option value="CN01 - Nómina">CN01 - Nómina</option>
                                 </select>
                             </div>
                             <div class="sm:col-span-2">
@@ -624,6 +913,13 @@
                                     <a href="{{ route('taller.computadoras.pos', ['almacen_id' => $almacenSeleccionadoId, 'ticket' => $v->id]) }}" class="px-2.5 py-1 rounded taller-surface hover:opacity-90">
                                         Ver ticket
                                     </a>
+<form method="POST" action="{{ route('taller.computadoras.pos.ventas.asignar.turno', ['ventaId' => $v->id]) }}" class="inline">
+    @csrf
+    <input type="hidden" name="almacen_id" value="{{ $almacenSeleccionadoId ?? ($almacenId ?? '') }}">
+    <button type="submit" class="px-2 py-1 rounded text-[11px] font-medium border border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/10">
+        Pasar a turno
+    </button>
+</form>
                                 </td>
                             </tr>
                         @empty
@@ -932,6 +1228,7 @@ function obtenerTotalActualPos() {
 }
 
 function recalcularTotalesPos() {
+        
     const subtotal = carritoPos.reduce((acc, item) => acc + (Number(item.cantidad) * Number(item.precio)), 0);
     const descRaw = parseFloat(document.getElementById('posDescuento')?.value || '0');
     const descuento = Math.min(subtotal, isNaN(descRaw) || descRaw < 0 ? 0 : descRaw);
@@ -940,6 +1237,19 @@ function recalcularTotalesPos() {
     const modo = document.getElementById('posModoPago')?.value || 'efectivo';
     const m1El = document.getElementById('pago1Monto');
     const m2El = document.getElementById('pago2Monto');
+        const _modoMixto = String(document.getElementById('posModoPago')?.value || document.querySelector('select[name="metodo_pago"]')?.value || '').toLowerCase();
+        const _m1Input = document.getElementById('pago1Monto');
+        const _m2Input = document.getElementById('pago2Monto');
+        if (_modoMixto.includes('mixto') && _m1Input && _m2Input && document.activeElement !== _m2Input) {
+            const _subVal = typeof subtotal !== 'undefined' ? Number(subtotal) : 0;
+            const _descVal = typeof descuento !== 'undefined' ? Number(descuento) : 0;
+            const _totVal = typeof total !== 'undefined' ? Number(total) : Math.max(0, Number((_subVal - _descVal).toFixed(2)));
+            const _m1Val = Math.max(0, parseFloat(_m1Input.value || '0') || 0);
+            const _restante = Math.max(0, Number((_totVal - _m1Val).toFixed(2)));
+            if (Math.abs((parseFloat(_m2Input.value || '0') || 0) - _restante) > 0.001) {
+                _m2Input.value = _restante.toFixed(2);
+            }
+        }
 
     if (['efectivo', 'tarjeta_debito', 'tarjeta_credito', 'transferencia'].includes(modo)) {
         if (m1El && modo !== 'efectivo') {
@@ -998,6 +1308,9 @@ document.getElementById('formCobroPos')?.addEventListener('submit', function (e)
 cambiarModoPagoPos();
 recalcularTotalesPos();
 </script>
+
+
+
 </body>
 </html>
 @php

@@ -1,5 +1,18 @@
 <?php
 
+/**
+ * ============================================================================
+ * Controlador de Acceso al Taller de Computadoras (LoginTallerController)
+ * ============================================================================
+ * Gestiona la autenticación, restauración de sesión persistente mediante
+ * cookies y cierre de sesión para el giro de reparación de computadoras:
+ * - Constantes de nombres de cookies y duración de 30 días.
+ * - Registro de namespace de vistas locales (`taller_computadoras`).
+ * - Restauración de sesión desde cookie firmada/validada si aplica.
+ * - Visualización del formulario de inicio de sesión (`showLogin`), validación
+ *   de credenciales y estado de cuenta (`login`) y cierre de sesión (`logout`).
+ */
+
 namespace Giros\ReparacionComputadoras\Controllers;
 
 use Giros\ReparacionComputadoras\Models\UsuarioTaller;
@@ -13,17 +26,34 @@ use Illuminate\Support\Facades\View;
 
 class LoginTallerController extends Controller
 {
+    // ------------------------------------------------------------------------
+    // Constantes de cookies y vigencia de sesión/recordatorio
+    // ------------------------------------------------------------------------
+
     private const COOKIE_CORREO = 'taller_rep_correo_recordado';
 
     private const COOKIE_SESION_ABIERTA = 'taller_rep_sesion_persistente';
 
     private const MINUTOS_TREINTA_DIAS = 43200;
 
+    // ------------------------------------------------------------------------
+    // Utilidades de vistas y restauración de sesión persistente
+    // ------------------------------------------------------------------------
+
+    /**
+     * Registra el espacio de nombres de vistas correspondiente al giro de
+     * reparación de computadoras.
+     */
     private function registrarVistasLocales(): void
     {
         View::addNamespace('taller_computadoras', base_path('giros/reparacion_computadoras/views'));
     }
 
+    /**
+     * Intenta restaurar la sesión del taller a partir de la cookie de sesión
+     * persistente si el usuario aún no tiene sesión activa y la cookie no ha
+     * expirado.
+     */
     private function restaurarSesionPersistenteSiAplica(Request $request): bool
     {
         if ($request->session()->has('taller_computadoras.usuario_id')) {
@@ -43,6 +73,7 @@ class LoginTallerController extends Controller
         $usuarioId = filter_var($datosCookie['usuario_id'] ?? null, FILTER_VALIDATE_INT);
         $expiraEn = filter_var($datosCookie['expira_en'] ?? null, FILTER_VALIDATE_INT);
 
+        // Validar integridad de identificadores y vigencia temporal
         if ($usuarioId === false || (int) $usuarioId <= 0 || $expiraEn === false || time() > (int) $expiraEn) {
             return false;
         }
@@ -64,6 +95,14 @@ class LoginTallerController extends Controller
         return true;
     }
 
+    // ------------------------------------------------------------------------
+    // Inicio de sesión, autenticación y cierre de sesión
+    // ------------------------------------------------------------------------
+
+    /**
+     * Muestra la vista de login del taller, o redirige al flujo correspondiente
+     * si se restaura una sesión persistente válida.
+     */
     public function showLogin(Request $request)
     {
         if ($this->restaurarSesionPersistenteSiAplica($request)) {
@@ -71,11 +110,13 @@ class LoginTallerController extends Controller
             if ($uAct && (bool) $uAct->debe_cambiar_password) {
                 return redirect()->route('taller.computadoras.password.temporal');
             }
+
             return redirect()->route('taller.computadoras.dashboard');
         }
 
         $this->registrarVistasLocales();
 
+        // Consultar empresa activa del giro y su plantilla visual vigente
         $empresa = DB::connection('mysql')
             ->table('empresas')
             ->where('giro_comercial', 'reparacion_computadoras')
@@ -92,6 +133,7 @@ class LoginTallerController extends Controller
                 ->first()
             : null;
 
+        // Recuperar estado de correo recordado y casillas de preferencia
         $correoRecordadoRaw = $request->cookie(self::COOKIE_CORREO);
         $correoRecordado = (is_string($correoRecordadoRaw) && filter_var(trim($correoRecordadoRaw), FILTER_VALIDATE_EMAIL))
             ? trim(mb_strtolower($correoRecordadoRaw))
@@ -115,6 +157,11 @@ class LoginTallerController extends Controller
         ]);
     }
 
+    /**
+     * Procesa las credenciales enviadas, inicia la sesión del taller,
+     * configura las cookies de recordatorio/persistencia y redirige a cambio
+     * de contraseña temporal o al dashboard.
+     */
     public function login(Request $request): RedirectResponse
     {
         $datos = $request->validate([
@@ -156,6 +203,7 @@ class LoginTallerController extends Controller
             ? redirect()->route('taller.computadoras.password.temporal')
             : redirect()->route('taller.computadoras.dashboard');
 
+        // Configurar cookie para recordar correo electrónico
         if ($recordarUsuario) {
             $respuesta->withCookie(Cookie::make(
                 self::COOKIE_CORREO,
@@ -166,6 +214,7 @@ class LoginTallerController extends Controller
             $respuesta->withCookie(Cookie::forget(self::COOKIE_CORREO));
         }
 
+        // Configurar cookie para mantener sesión abierta durante 30 días
         if ($mantenerSesion) {
             $payload = json_encode([
                 'usuario_id' => (int) $usuario->id,
@@ -184,6 +233,10 @@ class LoginTallerController extends Controller
         return $respuesta;
     }
 
+    /**
+     * Limpia los datos de sesión del taller, invalida la sesión y elimina la
+     * cookie de sesión persistente.
+     */
     public function logout(Request $request): RedirectResponse
     {
         $request->session()->forget('taller_computadoras');
