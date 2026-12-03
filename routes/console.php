@@ -81,3 +81,10 @@ Artisan::command('taller:importar-json-bd {--empresa=}', function (?string $empr
 
     return $instancia->handle();
 })->purpose('Importa clientes, equipos y órdenes desde JSON hacia la base de datos del giro');
+
+\Illuminate\Support\Facades\Artisan::command('taller:facturar-publico-general', function () {
+    $n = \Giros\ReparacionComputadoras\Controllers\FacturacionTallerController::facturarPendientesPublicoGeneralTresDias();
+    $this->info("Facturas emitidas al Público en General (ventas >= 3 días): {$n}");
+})->purpose('Factura automáticamente al Público en General las ventas del taller no facturadas tras 3 días.');
+
+\Illuminate\Support\Facades\Schedule::command('taller:facturar-publico-general')->dailyAt('23:55');

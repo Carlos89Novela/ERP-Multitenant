@@ -1200,6 +1200,7 @@ $almacenesVisibles = ($matriz['almacenes'] ?? collect())->filter(function ($alm)
     </script>
     </div>
     @endif
+@endif
 
 @if (in_array($sec, ['general', 'existencias'], true))
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1267,7 +1268,7 @@ $almacenesVisibles = ($matriz['almacenes'] ?? collect())->filter(function ($alm)
         $filasExistenciasMostrar = $filasExistenciasMostrar->filter(fn ($e) => (int) ($e['almacen_id'] ?? 0) === $filtroAlmActual);
     }
 @endphp
-@foreach ($filasExistenciasMostrar as $ext)
+@forelse ($filasExistenciasMostrar as $ext)
                             <tr>
                                 <td class="py-2 pr-2">{{ $ext['producto'] }}</td>
                                 <td class="py-2 px-2">{{ $ext['almacen'] }}</td>
@@ -1275,14 +1276,36 @@ $almacenesVisibles = ($matriz['almacenes'] ?? collect())->filter(function ($alm)
                                 <td class="py-2 px-2 text-right font-mono">{{ $ext['cantidad_disponible'] }}</td>
                                 <td class="py-2 pl-2 text-right font-mono">{{ $ext['costo_promedio'] }}</td>
                             </tr>
-                        @endforeach
+                        @empty
+                            <tr>
+                                <td colspan="5" class="py-4 text-center" style="color: var(--taller-muted);">
+                                    No hay existencias registradas para el almacén o sucursal seleccionado.
+                                </td>
+                            </tr>
+                        @endforelse
                     </tbody>
                 </table>
             </div>
         </div>
 
         <div class="taller-card p-5">
-            <h2 class="text-lg font-semibold mb-3">Kardex Reciente</h2>
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h2 class="text-lg font-semibold">Kardex Reciente</h2>
+                @php
+                    $filtroGarKdx = (string) request('filtro_garantia_dev', '');
+                @endphp
+                <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                    <a href="{{ request()->fullUrlWithQuery(['filtro_garantia_dev' => null]) }}" class="px-2.5 py-1 rounded-lg border {{ $filtroGarKdx === '' ? 'bg-indigo-600 text-white border-indigo-600' : 'taller-surface' }}" style="border-color: var(--taller-border);">
+                        Todos
+                    </a>
+                    <a href="{{ request()->fullUrlWithQuery(['filtro_garantia_dev' => 'garantia_defecto']) }}" class="px-2.5 py-1 rounded-lg border {{ $filtroGarKdx === 'garantia_defecto' ? 'bg-amber-600 text-white border-amber-600' : 'taller-surface' }}" style="border-color: var(--taller-border);">
+                        Garantía defecto
+                    </a>
+                    <a href="{{ request()->fullUrlWithQuery(['filtro_garantia_dev' => 'devolucion_sin_abrir']) }}" class="px-2.5 py-1 rounded-lg border {{ $filtroGarKdx === 'devolucion_sin_abrir' ? 'bg-cyan-600 text-white border-cyan-600' : 'taller-surface' }}" style="border-color: var(--taller-border);">
+                        Devolución sin abrir
+                    </a>
+                </div>
+            </div>
             <div class="overflow-x-auto">
                 <table class="min-w-full text-left text-xs">
                     <thead class="border-b uppercase" style="border-color: var(--taller-border); color: var(--taller-muted);">
@@ -1307,25 +1330,44 @@ $almacenesVisibles = ($matriz['almacenes'] ?? collect())->filter(function ($alm)
 @endphp
 @php
     $filtroAlmKardex = (int) request('filtro_almacen_id', 0);
+    $filtroGarDevKdx = trim((string) request('filtro_garantia_dev', ''));
     if ($filtroAlmKardex > 0) {
         $kardexFiltrado = $kardexFiltrado->filter(fn ($m) => (int) ($m->almacen_id ?? 0) === $filtroAlmKardex);
     }
+    if ($filtroGarDevKdx !== '') {
+        $kardexFiltrado = $kardexFiltrado->filter(function ($m) use ($filtroGarDevKdx) {
+            $ref = (string) ($m->referencia_tipo ?? '');
+            $mot = strtolower((string) ($m->motivo ?? ''));
+            if ($filtroGarDevKdx === 'garantia_defecto') {
+                return $ref === 'garantia_defecto' || str_contains($mot, 'garantía por defecto') || str_contains($mot, 'garantia por defecto');
+            }
+            if ($filtroGarDevKdx === 'devolucion_sin_abrir') {
+                return $ref === 'devolucion_sin_abrir' || str_contains($mot, 'devolución sin abrir') || str_contains($mot, 'devolucion sin abrir');
+            }
+            return true;
+        });
+    }
 @endphp
-@foreach ($kardexFiltrado as $mov)
+@forelse ($kardexFiltrado as $mov)
                             <tr>
                                 <td class="py-2 pr-2 font-mono">{{ $mov->folio }}</td>
                                 <td class="py-2 px-2">{{ $mov->tipo }}</td>
                                 <td class="py-2 px-2">{{ $mov->producto?->nombre ?? ('#' . $mov->producto_id) }}</td>
                                 <td class="py-2 pl-2 text-right font-mono">{{ $mov->cantidad }}</td>
                             </tr>
-                        @endforeach
+                        @empty
+                            <tr>
+                                <td colspan="4" class="py-4 text-center" style="color: var(--taller-muted);">
+                                    No hay movimientos de Kardex para el almacén o sucursal seleccionado.
+                                </td>
+                            </tr>
+                        @endforelse
                     </tbody>
                 </table>
             </div>
         </div>
     </div>
-        @endif
-    @endif
+@endif
 </div>
 <script>
 (function () {

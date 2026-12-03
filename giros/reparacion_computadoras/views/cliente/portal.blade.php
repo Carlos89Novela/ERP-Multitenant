@@ -134,7 +134,10 @@
             <button type="button" id="tabBtnClienteSolicitud" onclick="cambiarPestanaCliente('solicitud')"
                     class="px-4 py-2 rounded-lg text-xs font-semibold taller-surface text-zinc-300 hover:text-white cursor-pointer">
                 Registrar equipo y solicitar reparación
-            </button>
+                </button>
+                <button type="button" onclick="cambiarPestanaCliente('facturacion')" id="tabBtnFacturacion" class="px-4 py-2 rounded-lg text-xs font-semibold taller-surface text-zinc-300 hover:text-white cursor-pointer">
+                    Datos de facturación
+            </div>
         </div>
 </div>
 <div id="panelClienteSolicitud" class="hidden space-y-6">
@@ -555,6 +558,68 @@ $nombreSrvReal = preg_replace('/\s*\($[0-9,\.]+\)\s*$/', '', $candidatoSrv) ?: $
 </div>
 </main>
 
+<div id="seccionPortalFacturacion" class="{{ request('tab') === 'facturacion' ? '' : 'hidden' }} max-w-2xl mx-auto w-full">
+            <form method="POST" action="{{ route('taller.computadoras.cliente.facturacion.guardar') }}" class="taller-card p-5 space-y-4 text-xs">
+                @csrf
+                <div>
+                    <h2 class="text-sm font-bold">Datos de facturación (opcional)</h2>
+                    <p style="color: var(--taller-muted);">Guarda tus datos fiscales para reutilizarlos automáticamente en futuras facturaciones.</p>
+                </div>
+
+                @php
+    $regActualPortal = old('regimen_fiscal', $cliente['regimen_fiscal'] ?? '');
+    $usoActualPortal = old('uso_cfdi', $cliente['uso_cfdi'] ?? 'G03');
+@endphp
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block mb-1" style="color: var(--taller-muted);">RFC</label>
+                        <input type="text" name="rfc" value="{{ old('rfc', $cliente['rfc'] ?? '') }}" placeholder="Ej. XAXX010101000" maxlength="20" class="w-full px-3 py-2 rounded-lg taller-input uppercase font-mono">
+                    </div>
+                    <div>
+                        <label class="block mb-1" style="color: var(--taller-muted);">Código Postal fiscal</label>
+                        <input type="text" name="codigo_postal" value="{{ old('codigo_postal', $cliente['codigo_postal'] ?? '') }}" placeholder="Ej. 83000" maxlength="10" class="w-full px-3 py-2 rounded-lg taller-input font-mono">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block mb-1" style="color: var(--taller-muted);">Razón social / Nombre fiscal</label>
+                    <input type="text" name="razon_social" value="{{ old('razon_social', $cliente['razon_social'] ?? '') }}" placeholder="Nombre o razón social registrada ante el SAT" class="w-full px-3 py-2 rounded-lg taller-input">
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block mb-1" style="color: var(--taller-muted);">Régimen fiscal</label>
+                        <select name="regimen_fiscal" class="w-full px-3 py-2 rounded-lg taller-input">
+                            <option value="">Selecciona un régimen fiscal...</option>
+                            @foreach(($regimenesSat ?? collect()) as $reg)
+                                <option value="{{ $reg->clave }}" {{ (string)$regActualPortal === (string)$reg->clave || str_starts_with((string)$regActualPortal, (string)$reg->clave . ' ') ? 'selected' : '' }}>{{ $reg->descripcion }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block mb-1" style="color: var(--taller-muted);">Uso de CFDI</label>
+                        <select name="uso_cfdi" class="w-full px-3 py-2 rounded-lg taller-input">
+                            <option value="">Selecciona un uso de CFDI...</option>
+                            @foreach(($usosCfdiSat ?? collect()) as $uso)
+                                <option value="{{ $uso->clave }}" {{ (string)$usoActualPortal === (string)$uso->clave || str_starts_with((string)$usoActualPortal, (string)$uso->clave . ' ') ? 'selected' : '' }}>{{ $uso->descripcion }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block mb-1" style="color: var(--taller-muted);">Correo para envío de factura</label>
+                    <input type="email" name="correo_facturacion" value="{{ old('correo_facturacion', $cliente['correo_facturacion'] ?? ($cliente['email'] ?? '')) }}" placeholder="correo@ejemplo.com" class="w-full px-3 py-2 rounded-lg taller-input">
+                </div>
+
+                <div class="flex justify-end">
+                    <button type="submit" class="px-4 py-2 rounded-lg font-semibold text-white" style="background-color: var(--taller-primary);">
+                        Guardar datos de facturación
+                    </button>
+                </div>
+            </form</form>
+        </div>
+
 <script>
 (function () {
     function autocompletarEquipoRegistradoPortal() {
@@ -620,6 +685,58 @@ $nombreSrvReal = preg_replace('/\s*\($[0-9,\.]+\)\s*$/', '', $candidatoSrv) ?: $
     });
 })();
 </script>
+<script>
+ else {
+            btn.style.background = '';
+            btn.style.color = '';
+            btn.classList.add('taller-surface', 'text-zinc-300');
+        }
+    });
+}
+
+</script>
+<script>
+window.cambiarPestanaCliente = function (tab) {
+    const pEquipos = document.getElementById('panelClienteEquipos');
+    const pSolicitud = document.getElementById('panelClienteSolicitud');
+    const pFact = document.getElementById('seccionPortalFacturacion');
+
+    const bEquipos = document.getElementById('tabBtnClienteEquipos');
+    const bSolicitud = document.getElementById('tabBtnClienteSolicitud');
+    const bFact = document.getElementById('tabBtnFacturacion');
+
+    if (pEquipos) pEquipos.classList.toggle('hidden', tab !== 'equipos');
+    if (pSolicitud) pSolicitud.classList.toggle('hidden', tab !== 'solicitud');
+    if (pFact) pFact.classList.toggle('hidden', tab !== 'facturacion');
+
+    [
+        [bEquipos, tab === 'equipos'],
+        [bSolicitud, tab === 'solicitud'],
+        [bFact, tab === 'facturacion'],
+    ].forEach(function (par) {
+        const btn = par[0];
+        const activo = par[1];
+        if (!btn) return;
+        if (activo) {
+            btn.style.background = 'var(--taller-primary)';
+            btn.style.color = '#ffffff';
+            btn.classList.remove('taller-surface', 'text-zinc-300');
+        } else {
+            btn.style.background = '';
+            btn.style.color = '';
+            btn.classList.add('taller-surface', 'text-zinc-300');
+        }
+    });
+};
+
+document.addEventListener('DOMContentLoaded', function () {
+    const params = new URLSearchParams(window.location.search);
+    const tabInicial = params.get('tab');
+    if (tabInicial === 'facturacion' || tabInicial === 'solicitud' || tabInicial === 'equipos') {
+        window.cambiarPestanaCliente(tabInicial);
+    }
+});
+</script>
 </body>
 </html>
 
@@ -627,22 +744,7 @@ $nombreSrvReal = preg_replace('/\s*\($[0-9,\.]+\)\s*$/', '', $candidatoSrv) ?: $
 
 
 <script>
-function cambiarPestanaCliente(tab) {
-    const esEquipos = tab === 'equipos';
-    const pEq = document.getElementById('panelClienteEquipos');
-    const pSol = document.getElementById('panelClienteSolicitud');
-    const bEq = document.getElementById('tabBtnClienteEquipos');
-    const bSol = document.getElementById('tabBtnClienteSolicitud');
 
-    if (pEq) pEq.classList.toggle('hidden', !esEquipos);
-    if (pSol) pSol.classList.toggle('hidden', esEquipos);
-
-    if (bEq) {
-        bEq.style.background = esEquipos ? 'var(--taller-primary)' : '';
-        bEq.classList.toggle('taller-surface', !esEquipos);
-        bEq.classList.toggle('text-zinc-300', !esEquipos);
-        bEq.classList.toggle('text-white', esEquipos);
-    }
     if (bSol) {
         bSol.style.background = !esEquipos ? 'var(--taller-primary)' : '';
         bSol.classList.toggle('taller-surface', esEquipos);

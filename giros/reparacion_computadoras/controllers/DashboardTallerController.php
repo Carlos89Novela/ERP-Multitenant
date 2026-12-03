@@ -5,18 +5,11 @@
  * Controlador del Tablero Principal del Taller de Computadoras
  * (DashboardTallerController) — ERP Multitenant
  * ============================================================================
- * Construye y renderiza el dashboard operativo del giro de reparación de
- * computadoras para el usuario autenticado:
- * - Resolución de empresa, plantilla activa (`template_configuraciones`) y
- *   configuración visual interna (`AutogestionTallerController`).
- * - Cálculo de métricas operativas (órdenes abiertas, órdenes listas,
- *   refacciones en stock bajo y equipo activo) y últimas órdenes, priorizando
- *   el archivo JSON de órdenes de la empresa con respaldo en base de datos y
- *   filtrando por sucursal cuando el usuario no es propietario global.
  */
 
 namespace Giros\ReparacionComputadoras\Controllers;
 
+use Carbon\Carbon;
 use Giros\ReparacionComputadoras\Models\UsuarioTaller;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -26,14 +19,6 @@ use Illuminate\Support\Facades\View;
 
 class DashboardTallerController extends Controller
 {
-    // ------------------------------------------------------------------------
-    // Renderizado del dashboard y consolidación de métricas del taller
-    // ------------------------------------------------------------------------
-
-    /**
-     * Obtiene el contexto de empresa y usuario, calcula las métricas y últimas
-     * órdenes del taller, y renderiza la vista principal del dashboard.
-     */
     public function index(Request $request)
     {
         View::addNamespace('taller_computadoras', base_path('giros/reparacion_computadoras/views'));
@@ -41,7 +26,6 @@ class DashboardTallerController extends Controller
         /** @var UsuarioTaller $usuario */
         $usuario = $request->attributes->get('usuario_taller');
 
-        // Consultar datos de la empresa y su plantilla activa en la conexión principal
         $empresa = DB::connection('mysql')
             ->table('empresas')
             ->where('id', $usuario->empresa_id)
@@ -59,17 +43,81 @@ class DashboardTallerController extends Controller
         $conn = DB::connection('giro_reparacion_computadoras');
         $schema = Schema::connection('giro_reparacion_computadoras');
 
-        // Inicializar métricas base y total de usuarios activos en el taller
+        $esPropietario = method_exists($usuario, 'esPropietarioGlobal')
+            ? (bool) $usuario->esPropietarioGlobal()
+            : (str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($usuario->rol_empresa ?? '')))) === 'propietario');
+
+        $sucursales = $schema->hasTable('sucursales_taller')
+            ? $conn->table('sucursales_taller')->where('empresa_id', $usuario->empresa_id)->orderBy('id')->get()
+            : collect();
+
+        $sucursalFijaId = null;
+        if (! $esPropietario) {
+            $sucursalFijaId = method_exists($usuario, 'sucursalAsignadaId') && $usuario->sucursalAsignadaId() !== null
+                ? (int) $usuario->sucursalAsignadaId()
+                : (! empty($usuario->sucursal_id) ? (int) $usuario->sucursal_id : null);
+            if (! $sucursalFijaId && $sucursales->isNotEmpty()) {
+                $sucursalFijaId = (int) $sucursales->first()->id;
+            }
+        }
+
+        $filtroSucursal = $esPropietario
+            ? trim((string) $request->query('sucursal_id', ''))
+            : (string) ($sucursalFijaId ?? '');
+
+        $sucursalRestringida = $esPropietario
+            ? ($filtroSucursal !== '' ? (int) $filtroSucursal : null)
+            : $sucursalFijaId;
+
+        // Filtros de periodo: año en curso por defecto, mes, día o rango de fechas
+        $hoy = Carbon::now();
+        $anioActual = (int) $hoy->year;
+        $anioFiltro = (int) ($request->query('anio', $anioActual) ?: $anioActual);
+        $mesFiltro = trim((string) $request->query('mes', ''));
+        $diaFiltro = trim((string) $request->query('dia', ''));
+        $fechaInicio = trim((string) $request->query('fecha_inicio', ''));
+        $fechaFin = trim((string) $request->query('fecha_fin', ''));
+
+        $rangoDesde = null;
+        $rangoHasta = null;
+        if ($fechaInicio !== '' || $fechaFin !== '') {
+            try {
+                $rangoDesde = $fechaInicio !== '' ? Carbon::parse($fechaInicio)->startOfDay() : Carbon::create($anioFiltro, 1, 1)->startOfDay();
+                $rangoHasta = $fechaFin !== '' ? Carbon::parse($fechaFin)->endOfDay() : Carbon::create($anioFiltro, 12, 31)->endOfDay();
+            } catch (\Throwable $e) {
+                $rangoDesde = Carbon::create($anioFiltro, 1, 1)->startOfDay();
+                $rangoHasta = Carbon::create($anioFiltro, 12, 31)->endOfDay();
+            }
+        } elseif ($diaFiltro !== '') {
+            try {
+                $d = Carbon::parse($diaFiltro);
+                $rangoDesde = $d->copy()->startOfDay();
+                $rangoHasta = $d->copy()->endOfDay();
+            } catch (\Throwable $e) {
+                $rangoDesde = Carbon::create($anioFiltro, 1, 1)->startOfDay();
+                $rangoHasta = Carbon::create($anioFiltro, 12, 31)->endOfDay();
+            }
+        } elseif ($mesFiltro !== '' && (int) $mesFiltro >= 1 && (int) $mesFiltro <= 12) {
+            $mInt = (int) $mesFiltro;
+            $rangoDesde = Carbon::create($anioFiltro, $mInt, 1)->startOfMonth()->startOfDay();
+            $rangoHasta = Carbon::create($anioFiltro, $mInt, 1)->endOfMonth()->endOfDay();
+        } else {
+            $rangoDesde = Carbon::create($anioFiltro, 1, 1)->startOfDay();
+            $rangoHasta = Carbon::create($anioFiltro, 12, 31)->endOfDay();
+        }
+
         $ordenesAbiertas = 0;
         $ordenesListas = 0;
         $ultimasOrdenes = collect();
         $refaccionesBajas = 0;
-        $totalUsuarios = UsuarioTaller::query()
+        $queryUsuarios = UsuarioTaller::query()
             ->where('empresa_id', $usuario->empresa_id)
-            ->where('activo', true)
-            ->count();
+            ->where('activo', true);
+        if ($sucursalRestringida !== null) {
+            $queryUsuarios->where('sucursal_id', $sucursalRestringida);
+        }
+        $totalUsuarios = $queryUsuarios->count();
 
-        // Leer órdenes persistidas en JSON si el archivo existe
         $rutaJsonOrdenes = storage_path("app/giros/reparacion_computadoras/empresa_{$usuario->empresa_id}_ordenes.json");
         $ordenesJson = [];
         if (file_exists($rutaJsonOrdenes)) {
@@ -79,19 +127,38 @@ class DashboardTallerController extends Controller
             }
         }
 
-        // Restringir órdenes a la sucursal asignada cuando el actor no es propietario global
-        if (! $usuario->esPropietarioGlobal() && $usuario->sucursalAsignadaId() !== null && ! empty($ordenesJson)) {
-            $sucUsuario = (int) $usuario->sucursalAsignadaId();
-            $ordenesJson = array_values(array_filter($ordenesJson, function ($ord) use ($sucUsuario) {
-                if (! array_key_exists('sucursal_id', $ord)) {
-                    return true;
-                }
+        if ($sucursalRestringida !== null && ! empty($ordenesJson)) {
+            $ordenesJson = array_values(array_filter($ordenesJson, function ($ord) use ($sucursalRestringida) {
+                $sucOrden = isset($ord['sucursal_id']) ? (int) $ord['sucursal_id'] : 0;
 
-                return (int) $ord['sucursal_id'] === $sucUsuario;
+                return $sucOrden === $sucursalRestringida;
             }));
         }
 
-        // Calcular métricas y últimas órdenes desde JSON o, en su defecto, desde la BD del giro
+        $ordenesPeriodo = collect();
+        if ($schema->hasTable('ordenes_reparacion')) {
+            $qOrdenes = $conn->table('ordenes_reparacion')
+                ->where('empresa_id', $usuario->empresa_id);
+            if ($sucursalRestringida !== null && $schema->hasColumn('ordenes_reparacion', 'sucursal_id')) {
+                $qOrdenes->where('sucursal_id', $sucursalRestringida);
+            }
+            $todasBd = $qOrdenes->orderByDesc('id')->get();
+
+            $ordenesPeriodo = $todasBd->filter(function ($row) use ($rangoDesde, $rangoHasta) {
+                $rawFecha = $row->created_at ?? $row->actualizado_en ?? null;
+                if (! $rawFecha) {
+                    return true;
+                }
+                try {
+                    $dt = Carbon::parse((string) $rawFecha);
+
+                    return $dt->betweenIncluded($rangoDesde, $rangoHasta);
+                } catch (\Throwable $e) {
+                    return true;
+                }
+            })->values();
+        }
+
         if (! empty($ordenesJson)) {
             $abiertas = 0;
             $listas = 0;
@@ -109,31 +176,152 @@ class DashboardTallerController extends Controller
             $ordenesAbiertas = $abiertas;
             $ordenesListas = $listas;
             $ultimasOrdenes = collect(array_slice($ordenesJson, 0, 8))->map(fn ($o) => (object) $o);
+            if ($ordenesPeriodo->isEmpty()) {
+                $ordenesPeriodo = collect($ordenesJson)->map(fn ($o) => (object) $o);
+            }
         } elseif ($schema->hasTable('ordenes_reparacion')) {
-            $ordenesAbiertas = $conn->table('ordenes_reparacion')
+            $qAbiertas = $conn->table('ordenes_reparacion')
                 ->where('empresa_id', $usuario->empresa_id)
-                ->whereNotIn('estado', ['entregada', 'cancelada', 'entregado', 'cancelado'])
-                ->count();
+                ->whereNotIn('estado', ['entregada', 'cancelada', 'entregado', 'cancelado']);
+            if ($sucursalRestringida !== null && $schema->hasColumn('ordenes_reparacion', 'sucursal_id')) {
+                $qAbiertas->where('sucursal_id', $sucursalRestringida);
+            }
+            $ordenesAbiertas = $qAbiertas->count();
 
-            $ordenesListas = $conn->table('ordenes_reparacion')
+            $qListas = $conn->table('ordenes_reparacion')
                 ->where('empresa_id', $usuario->empresa_id)
-                ->whereIn('estado', ['lista', 'Listo para entrega'])
-                ->count();
+                ->whereIn('estado', ['lista', 'Listo para entrega']);
+            if ($sucursalRestringida !== null && $schema->hasColumn('ordenes_reparacion', 'sucursal_id')) {
+                $qListas->where('sucursal_id', $sucursalRestringida);
+            }
+            $ordenesListas = $qListas->count();
 
-            $ultimasOrdenes = $conn->table('ordenes_reparacion')
-                ->where('empresa_id', $usuario->empresa_id)
+            $qUltimas = $conn->table('ordenes_reparacion')
+                ->where('empresa_id', $usuario->empresa_id);
+            if ($sucursalRestringida !== null && $schema->hasColumn('ordenes_reparacion', 'sucursal_id')) {
+                $qUltimas->where('sucursal_id', $sucursalRestringida);
+            }
+            $ultimasOrdenes = $qUltimas
                 ->orderByDesc('id')
                 ->limit(8)
                 ->get();
         }
 
-        // Contar artículos de inventario en stock mínimo o inferior
         if ($schema->hasTable('inventario_items')) {
             $refaccionesBajas = $conn->table('inventario_items')
                 ->where('empresa_id', $usuario->empresa_id)
                 ->whereColumn('stock_actual', '<=', 'stock_minimo')
                 ->count();
         }
+
+        // 1. Servicios más y menos solicitados + 3. Técnicos + 4. Tiempos de solución
+        $conteoServicios = [];
+        $conteoTecnicos = [];
+        $tiemposPorServicio = [];
+        $duracionesHoras = [];
+        $detalleTiemposOrdenes = [];
+
+        foreach ($ordenesPeriodo as $ord) {
+            $srvNombre = trim((string) ($ord->servicio ?? 'Sin especificar'));
+            if ($srvNombre === '') {
+                $srvNombre = 'Sin especificar';
+            }
+            $conteoServicios[$srvNombre] = ($conteoServicios[$srvNombre] ?? 0) + 1;
+
+            $tecNombre = trim((string) ($ord->asignado_a_nombre ?? 'Sin asignar'));
+            if ($tecNombre === '') {
+                $tecNombre = 'Sin asignar';
+            }
+            $conteoTecnicos[$tecNombre] = ($conteoTecnicos[$tecNombre] ?? 0) + 1;
+
+            $fInicioRaw = $ord->created_at ?? null;
+            $fFinRaw = $ord->fecha_entrega ?? null;
+            $estNorm = mb_strtolower(trim((string) ($ord->estado ?? '')));
+            if (! $fFinRaw && in_array($estNorm, ['entregado', 'entregada', 'listo para entrega', 'lista'], true)) {
+                $fFinRaw = $ord->actualizado_en ?? $ord->updated_at ?? null;
+            }
+
+            if ($fInicioRaw && $fFinRaw) {
+                try {
+                    $cIni = Carbon::parse((string) $fInicioRaw);
+                    $cFin = Carbon::parse((string) $fFinRaw);
+                    if ($cFin->greaterThanOrEqualTo($cIni)) {
+                        $horas = round($cIni->diffInMinutes($cFin) / 60, 1);
+                        $duracionesHoras[] = $horas;
+                        $tiemposPorServicio[$srvNombre][] = $horas;
+                        $detalleTiemposOrdenes[] = [
+                            'folio' => (string) ($ord->folio ?? ('#' . ($ord->id ?? ''))),
+                            'servicio' => $srvNombre,
+                            'tecnico' => $tecNombre,
+                            'horas' => $horas,
+                        ];
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+        }
+
+        arsort($conteoServicios);
+        $serviciosMasSolicitados = array_slice($conteoServicios, 0, 6, true);
+        $serviciosAsc = $conteoServicios;
+        asort($serviciosAsc);
+        $serviciosMenosSolicitados = array_slice($serviciosAsc, 0, 6, true);
+
+        arsort($conteoTecnicos);
+
+        $promedioHorasSolucion = ! empty($duracionesHoras)
+            ? round(array_sum($duracionesHoras) / count($duracionesHoras), 1)
+            : 0.0;
+
+        $promediosPorServicio = [];
+        foreach ($tiemposPorServicio as $sNom => $arrHrs) {
+            $promediosPorServicio[$sNom] = round(array_sum($arrHrs) / count($arrHrs), 1);
+        }
+        arsort($promediosPorServicio);
+
+        // 2. Productos más y menos solicitados desde ventas POS de la sucursal y periodo
+        $conteoProductos = [];
+        if ($schema->hasTable('detalle_ventas_pos_taller') && $schema->hasTable('ventas_pos_taller')) {
+            $qDet = $conn->table('detalle_ventas_pos_taller as det')
+                ->join('ventas_pos_taller as v', 'det.venta_pos_id', '=', 'v.id')
+                ->where('v.empresa_id', $usuario->empresa_id)
+                ->where('det.tipo_item', 'producto');
+
+            if ($sucursalRestringida !== null) {
+                $qDet->where('v.sucursal_id', $sucursalRestringida);
+            }
+
+            $filasProd = $qDet->select([
+                'det.descripcion',
+                'det.codigo_sku',
+                'det.cantidad',
+                'v.vendido_at',
+                'v.created_at',
+            ])->get();
+
+            foreach ($filasProd as $fp) {
+                $fVenta = $fp->vendido_at ?? $fp->created_at ?? null;
+                if ($fVenta) {
+                    try {
+                        $cv = Carbon::parse((string) $fVenta);
+                        if (! $cv->betweenIncluded($rangoDesde, $rangoHasta)) {
+                            continue;
+                        }
+                    } catch (\Throwable $e) {
+                    }
+                }
+                $nombreProd = trim((string) ($fp->descripcion ?? 'Producto'));
+                $nombreProd = preg_replace('/\s*\(ORD-[^)]+\)\s*$/i', '', $nombreProd) ?: $nombreProd;
+                $cant = (float) ($fp->cantidad ?? 1);
+                $conteoProductos[$nombreProd] = ($conteoProductos[$nombreProd] ?? 0.0) + $cant;
+            }
+        }
+
+        arsort($conteoProductos);
+        $productosMasSolicitados = array_slice($conteoProductos, 0, 6, true);
+        $productosAsc = $conteoProductos;
+        asort($productosAsc);
+        $productosMenosSolicitados = array_slice($productosAsc, 0, 6, true);
 
         require_once __DIR__ . '/AutogestionTallerController.php';
         $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito((int) $usuario->empresa_id, 'internas');
@@ -150,6 +338,30 @@ class DashboardTallerController extends Controller
                 'equipo_activo' => $totalUsuarios,
             ],
             'ultimasOrdenes' => $ultimasOrdenes,
+            'sucursales' => $sucursales,
+            'esPropietario' => $esPropietario,
+            'sucursalFijaId' => $sucursalFijaId,
+            'filtroSucursal' => $filtroSucursal,
+            'filtrosPeriodo' => [
+                'anio' => $anioFiltro,
+                'anio_actual' => $anioActual,
+                'mes' => $mesFiltro,
+                'dia' => $diaFiltro,
+                'fecha_inicio' => $fechaInicio,
+                'fecha_fin' => $fechaFin,
+                'etiqueta' => $rangoDesde->format('d/m/Y') . ' — ' . $rangoHasta->format('d/m/Y'),
+            ],
+            'analitica' => [
+                'total_ordenes_periodo' => $ordenesPeriodo->count(),
+                'servicios_mas' => $serviciosMasSolicitados,
+                'servicios_menos' => $serviciosMenosSolicitados,
+                'productos_mas' => $productosMasSolicitados,
+                'productos_menos' => $productosMenosSolicitados,
+                'tecnicos_conteo' => $conteoTecnicos,
+                'promedio_horas_solucion' => $promedioHorasSolucion,
+                'promedios_por_servicio' => $promediosPorServicio,
+                'detalle_tiempos_ordenes' => array_slice($detalleTiemposOrdenes, 0, 8),
+            ],
         ]);
     }
 }

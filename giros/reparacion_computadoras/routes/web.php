@@ -37,6 +37,7 @@ require_once __DIR__ . '/../controllers/PosTallerController.php';
 require_once __DIR__ . '/../controllers/FacturacionTallerController.php';
 require_once __DIR__ . '/../controllers/CambioPasswordTemporalTallerController.php';
 require_once __DIR__ . '/../controllers/CorreosSucursalTallerController.php';
+require_once __DIR__ . '/../controllers/GarantiasDevolucionesTallerController.php';
 
 // Cargar trait base de conexión y modelos/servicios del giro
 $traitReparacion = __DIR__ . '/../models/UsaConexionTallerReparacion.php';
@@ -58,6 +59,7 @@ use Giros\ReparacionComputadoras\Controllers\AutogestionTallerController;
 use Giros\ReparacionComputadoras\Controllers\CambioPasswordTemporalTallerController;
 use Giros\ReparacionComputadoras\Controllers\ClienteTallerController;
 use Giros\ReparacionComputadoras\Controllers\CorreosSucursalTallerController;
+use Giros\ReparacionComputadoras\Controllers\GarantiasDevolucionesTallerController;
 use Giros\ReparacionComputadoras\Controllers\DashboardTallerController;
 use Giros\ReparacionComputadoras\Controllers\InventarioTallerController;
 use Giros\ReparacionComputadoras\Controllers\LoginTallerController;
@@ -111,6 +113,22 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
         Route::post('/pos/ventas/{ventaId}/asignar-turno', [TurnosCajaTallerController::class, 'asignarTurnoVenta'])
             ->name('taller.computadoras.pos.ventas.asignar.turno');
 
+
+
+        // Devoluciones y garantías (servicio y accesorios)
+        Route::get('/garantias-devoluciones', [GarantiasDevolucionesTallerController::class, 'index'])
+            ->name('taller.computadoras.garantias');
+        Route::post('/garantias-devoluciones/servicio', [GarantiasDevolucionesTallerController::class, 'storeServicio'])
+            ->name('taller.computadoras.garantias.servicio.store');
+        Route::post('/garantias-devoluciones/servicio/{garantiaId}/estado', [GarantiasDevolucionesTallerController::class, 'actualizarEstadoServicio'])
+            ->name('taller.computadoras.garantias.servicio.estado');
+        Route::post('/garantias-devoluciones/accesorios', [GarantiasDevolucionesTallerController::class, 'storeAccesorio'])
+            ->name('taller.computadoras.garantias.accesorio.store');
+        Route::post('/garantias-devoluciones/accesorios/{accesorioId}/aceptar', [GarantiasDevolucionesTallerController::class, 'aceptarAccesorio'])
+            ->name('taller.computadoras.garantias.accesorios.aceptar');
+
+        Route::get('/notas-credito', [FacturacionTallerController::class, 'historialNotasCredito'])
+            ->name('taller.computadoras.notas.credito');
 
         // Correos por sucursal
         Route::get('/correos-sucursales', [CorreosSucursalTallerController::class, 'index'])
@@ -183,6 +201,8 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
         ->name('taller.computadoras.cliente.equipos.store');
     Route::post('/cliente/ordenes/{ordenId}/autorizar', [ClienteTallerController::class, 'autorizarOrden'])
         ->name('taller.computadoras.cliente.ordenes.autorizar');
+        Route::post('/cliente/datos-facturacion', [ClienteTallerController::class, 'guardarDatosFacturacion'])
+            ->name('taller.computadoras.cliente.facturacion.guardar');
 });
 
 // ------------------------------------------------------------------------
@@ -228,6 +248,8 @@ Route::middleware(['web', AutenticadoTaller::class])->prefix('giros/reparacion-c
 Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(function () {
     Route::get('/facturacion', [FacturacionTallerController::class, 'portalPublico'])
         ->name('taller.computadoras.facturacion.portal');
+        Route::get('/facturacion/buscar-rfc', [FacturacionTallerController::class, 'buscarRfcPublico'])
+            ->name('taller.computadoras.publica.facturacion.buscar_rfc');
     Route::post('/facturacion', [FacturacionTallerController::class, 'procesarDesdePortal'])
         ->name('taller.computadoras.facturacion.portal.store');
     Route::get('/autofactura/{token}', [FacturacionTallerController::class, 'showPorQr'])

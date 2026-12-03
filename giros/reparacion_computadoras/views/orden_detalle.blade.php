@@ -128,14 +128,21 @@
 
                         <div>
                             <label class="block mb-1 font-medium">Responsable asignado</label>
-                            <select name="asignado_a" class="taller-input w-full px-3 py-2">
+                            @php
+                                $listaResponsables = !empty($equipoTaller) ? $equipoTaller : ($equipoTrabajo ?? []);
+                                $actualResponsableId = (string) ($orden['asignado_a_id'] ?? ($orden['asignado_a'] ?? ''));
+                            @endphp
+                            <select name="asignado_a_id" class="taller-input w-full px-3 py-2">
                                 <option value="">Sin asignar</option>
-                                @foreach(($equipoTaller ?? []) as $miembro)
+                                @foreach($listaResponsables as $miembro)
                                     @php
                                         $mId = is_array($miembro) ? ($miembro['id'] ?? '') : ($miembro->id ?? '');
-                                        $mNom = is_array($miembro) ? ($miembro['nombre'] ?? '') : ($miembro->nombre ?? '');
+                                        $mNom = is_array($miembro) ? ($miembro['nombre'] ?? ($miembro['name'] ?? '')) : ($miembro->nombre ?? ($miembro->name ?? ''));
+                                        $mRol = is_array($miembro) ? ($miembro['rol_empresa'] ?? ($miembro['rol'] ?? '')) : ($miembro->rol_empresa ?? ($miembro->rol ?? ''));
                                     @endphp
-                                    <option value="{{ $mId }}" @selected((string) ($orden['asignado_a'] ?? '') === (string) $mId)>{{ $mNom }}</option>
+                                    <option value="{{ $mId }}" @selected($actualResponsableId !== '' && $actualResponsableId === (string) $mId)>
+                                        {{ $mNom }}{{ $mRol ? ' (' . $mRol . ')' : '' }}
+                                    </option>
                                 @endforeach
                             </select>
                         </div>
