@@ -57,7 +57,49 @@
         </div>
     @endif
 
-    <div class="taller-card p-5">
+        <div class="taller-card p-4">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            <div class="md:col-span-6">
+                <label for="filtroPrefijoCorreo" class="block text-xs mb-1" style="color: var(--taller-muted);">
+                    Buscar por antes del &#64; (o nombre / correo / rol)
+                </label>
+                <input
+                    type="text"
+                    id="filtroPrefijoCorreo"
+                    placeholder="Ej. gerente.taller, tecnico.suc-norte, Carlos..."
+                    class="w-full px-3 py-2 rounded-lg text-xs font-mono focus:outline-none"
+                    style="background-color: var(--taller-surface); border: 1px solid var(--taller-border); color: var(--taller-text);"
+                >
+            </div>
+            <div class="md:col-span-4">
+                <label for="filtroSucursalCorreo" class="block text-xs mb-1" style="color: var(--taller-muted);">
+                    Sucursal
+                </label>
+                <select
+                    id="filtroSucursalCorreo"
+                    class="w-full px-3 py-2 rounded-lg text-xs focus:outline-none"
+                    style="background-color: var(--taller-surface); border: 1px solid var(--taller-border); color: var(--taller-text);"
+                >
+                    <option value="">Todas las sucursales</option>
+                    @foreach (($sucursales ?? []) as $sucFiltro)
+                        <option value="{{ $sucFiltro->id }}">#{{ $sucFiltro->id }} — {{ $sucFiltro->nombre }}</option>
+                    @endforeach
+                    <option value="sin_sucursal">Matriz / General</option>
+                </select>
+            </div>
+            <div class="md:col-span-2 flex items-center justify-between md:justify-end gap-2">
+                <button
+                    type="button"
+                    id="btnLimpiarFiltroCorreo"
+                    class="px-3 py-2 rounded-lg text-xs font-semibold taller-surface hover:opacity-90"
+                >
+                    Limpiar
+                </button>
+                <span id="contadorCorreosVisibles" class="text-xs font-mono" style="color: var(--taller-muted);"></span>
+            </div>
+        </div>
+    </div>
+<div id="cardTablaCorreos" class="taller-card p-5">
         <div class="overflow-x-auto">
             <table class="min-w-full text-left text-xs">
                 <thead class="border-b uppercase" style="border-color: var(--taller-border); color: var(--taller-muted);">
@@ -69,13 +111,13 @@
                         <th class="py-2.5 pl-3">Nuevo correo ({{ $dominio ?? "canodevops.local" }})</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y" style="border-color: var(--taller-border);">
+                <tbody id="tbodyCorreosSucursales" class="divide-y" style="border-color: var(--taller-border);">
                     @foreach ($usuarios as $u)
                         @php
                             $suc = $u->sucursal_id ? ($sucursales[$u->sucursal_id] ?? null) : null;
                             $localActual = str_contains((string) $u->email, '@') ? explode('@', (string) $u->email, 2)[0] : $u->email;
                         @endphp
-                        <tr>
+                        <tr class="fila-correo-sucursal" data-sucursal-id="{{ $u->sucursal_id ? (string) $u->sucursal_id : 'sin_sucursal' }}" data-prefijo="{{ strtolower((string) $localActual) }}" data-buscar="{{ strtolower(trim((string) $u->name . ' ' . (string) $u->email . ' ' . (string) $u->rol_empresa)) }}">
                             <td class="py-3 pr-3 font-mono">
                                 @if ($u->sucursal_id)
                                     #{{ $u->sucursal_id }} — {{ $suc?->nombre ?? 'Sucursal' }}
@@ -113,5 +155,50 @@
 </div>
     </div>
 </div>
+<script>
+(function () {
+    const inputPrefijo = document.getElementById('filtroPrefijoCorreo');
+    const selectSucursal = document.getElementById('filtroSucursalCorreo');
+    const btnLimpiar = document.getElementById('btnLimpiarFiltroCorreo');
+    const contador = document.getElementById('contadorCorreosVisibles');
+    const filas = Array.from(document.querySelectorAll('#tbodyCorreosSucursales .fila-correo-sucursal'));
+
+    function aplicarFiltros() {
+        const q = (inputPrefijo ? inputPrefijo.value : '').trim().toLowerCase();
+        const qSinArroba = q.includes('@') ? q.split('@')[0] : q;
+        const suc = selectSucursal ? selectSucursal.value : '';
+
+        let visibles = 0;
+        filas.forEach((tr) => {
+            const prefijo = (tr.dataset.prefijo || '').toLowerCase();
+            const extra = (tr.dataset.buscar || '').toLowerCase();
+            const rowSuc = tr.dataset.sucursalId || '';
+
+            const coincideTexto = !qSinArroba || prefijo.includes(qSinArroba) || extra.includes(qSinArroba);
+            const coincideSuc = !suc || rowSuc === suc;
+
+            const mostrar = coincideTexto && coincideSuc;
+            tr.style.display = mostrar ? '' : 'none';
+            if (mostrar) visibles++;
+        });
+
+        if (contador) {
+            contador.textContent = visibles + '/' + filas.length;
+        }
+    }
+
+    if (inputPrefijo) inputPrefijo.addEventListener('input', aplicarFiltros);
+    if (selectSucursal) selectSucursal.addEventListener('change', aplicarFiltros);
+    if (btnLimpiar) {
+        btnLimpiar.addEventListener('click', function () {
+            if (inputPrefijo) inputPrefijo.value = '';
+            if (selectSucursal) selectSucursal.value = '';
+            aplicarFiltros();
+        });
+    }
+
+    aplicarFiltros();
+})();
+</script>
 </body>
 </html>

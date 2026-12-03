@@ -140,14 +140,14 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label class="block text-xs font-medium text-zinc-400 mb-1">RFC</label>
-                            <input type="text" name="rfc" maxlength="13" value="{{ old('rfc') }}"
+                            <input type="text" name="rfc" maxlength="13" value="{{ old('rfc', $datosFiscalesCliente['rfc'] ?? '') }}"
                                    placeholder="XAXX010101000"
                                    class="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3.5 py-2 text-sm text-white uppercase"
                                    required>
                         </div>
                         <div>
                             <label class="block text-xs font-medium text-zinc-400 mb-1">Código Postal</label>
-                            <input type="text" name="codigo_postal" maxlength="5" value="{{ old('codigo_postal') }}"
+                            <input type="text" name="codigo_postal" maxlength="5" value="{{ old('codigo_postal', $datosFiscalesCliente['codigo_postal'] ?? '') }}"
                                    placeholder="83000"
                                    class="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3.5 py-2 text-sm text-white"
                                    required>
@@ -156,7 +156,7 @@
 
                     <div>
                         <label class="block text-xs font-medium text-zinc-400 mb-1">Razón Social / Nombre Fiscal</label>
-                        <input type="text" name="razon_social" value="{{ old('razon_social') }}"
+                        <input type="text" name="razon_social" value="{{ old('razon_social', $datosFiscalesCliente['razon_social'] ?? '') }}"
                                class="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3.5 py-2 text-sm text-white uppercase"
                                required>
                     </div>
@@ -166,7 +166,7 @@
                             <label class="block text-xs font-medium text-zinc-400 mb-1">Régimen Fiscal</label>
                             <select name="regimen_fiscal" class="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3.5 py-2 text-sm text-white" required>
                                 @foreach ($regimenes as $clave => $desc)
-                                    <option value="{{ $clave }}" @selected(old('regimen_fiscal', '616') === $clave)>{{ $desc }}</option>
+                                    <option value="{{ $clave }}" @selected(old('regimen_fiscal', $datosFiscalesCliente['regimen_fiscal'] ?? '616') === $clave)>{{ $desc }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -174,7 +174,7 @@
                             <label class="block text-xs font-medium text-zinc-400 mb-1">Uso de CFDI</label>
                             <select name="uso_cfdi" class="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3.5 py-2 text-sm text-white" required>
                                 @foreach ($usosCfdi as $clave => $desc)
-                                    <option value="{{ $clave }}" @selected(old('uso_cfdi', 'G03') === $clave)>{{ $desc }}</option>
+                                    <option value="{{ $clave }}" @selected(old('uso_cfdi', $datosFiscalesCliente['uso_cfdi'] ?? 'G03') === $clave)>{{ $desc }}</option>
                                 @endforeach
                             </select>
                         </div>
@@ -197,5 +197,106 @@
             </div>
         @endif
     </div>
+<script>
+(function () {
+    const urlBuscarRfc = @json(route('taller.computadoras.publica.facturacion.buscar_rfc'));
+    const inpRfc = document.querySelector('input[name="rfc"]');
+    const inpCp = document.querySelector('input[name="codigo_postal"]');
+    const inpRazon = document.querySelector('input[name="razon_social"]');
+    const selReg = document.querySelector('select[name="regimen_fiscal"]');
+    const selUso = document.querySelector('select[name="uso_cfdi"]');
+    const inpCorreo = document.querySelector('input[name="correo"], input[name="correo_receptor"], input[type="email"]');
+
+    if (!inpRfc) return;
+
+    let avisoRfc = document.getElementById('avisoRfcExistente');
+    if (!avisoRfc) {
+        avisoRfc = document.createElement('p');
+        avisoRfc.id = 'avisoRfcExistente';
+        avisoRfc.className = 'text-[11px] mt-1 hidden';
+        inpRfc.parentNode.appendChild(avisoRfc);
+    }
+
+    function aplicarModoExistente(existe, datos) {
+        const camposBloqueables = [inpCp, inpRazon, inpCorreo].filter(Boolean);
+
+        if (existe && datos) {
+            if (inpCp && datos.codigo_postal) inpCp.value = datos.codigo_postal;
+            if (inpRazon && datos.razon_social) inpRazon.value = datos.razon_social;
+            if (inpCorreo && datos.correo) inpCorreo.value = datos.correo;
+            if (selReg && datos.regimen_fiscal) selReg.value = datos.regimen_fiscal;
+            if (selUso && datos.uso_cfdi) selUso.value = datos.uso_cfdi;
+
+            camposBloqueables.forEach(function (el) {
+                el.readOnly = true;
+                el.classList.add('opacity-70', 'cursor-not-allowed', 'bg-zinc-900');
+            });
+
+            if (selReg) selReg.disabled = false;
+            if (selUso) selUso.disabled = false;
+
+            avisoRfc.textContent = 'RFC registrado encontrado: datos fiscales cargados. Solo puedes modificar Régimen Fiscal y Uso de CFDI.';
+            avisoRfc.className = 'text-[11px] mt-1 text-emerald-400';
+        } else {
+            camposBloqueables.forEach(function (el) {
+                el.readOnly = false;
+                el.classList.remove('opacity-70', 'cursor-not-allowed', 'bg-zinc-900');
+            });
+
+            if (selReg) selReg.disabled = false;
+            if (selUso) selUso.disabled = false;
+
+            if (inpRfc.value.trim().length >= 12) {
+                avisoRfc.textContent = 'RFC nuevo: captura tus datos fiscales completos.';
+                avisoRfc.className = 'text-[11px] mt-1 text-sky-400';
+            } else {
+                avisoRfc.className = 'text-[11px] mt-1 hidden';
+            }
+        }
+    }
+
+    let ultimoRfcConsultado = '';
+    async function consultarRfcFacturacionPublica() {
+        const rfc = (inpRfc.value || '').trim().toUpperCase();
+        inpRfc.value = rfc;
+
+        if (rfc.length < 12) {
+            ultimoRfcConsultado = '';
+            aplicarModoExistente(false, null);
+            return;
+        }
+        if (rfc === ultimoRfcConsultado) return;
+        ultimoRfcConsultado = rfc;
+
+        try {
+            const resp = await fetch(urlBuscarRfc + '?rfc=' + encodeURIComponent(rfc), {
+                headers: { 'Accept': 'application/json' }
+            });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            aplicarModoExistente(Boolean(data && data.existe), data);
+        } catch (e) {
+            aplicarModoExistente(false, null);
+        }
+    }
+
+    inpRfc.addEventListener('blur', consultarRfcFacturacionPublica);
+    inpRfc.addEventListener('input', function () {
+        const val = (inpRfc.value || '').trim().toUpperCase();
+        if (val.length === 12 || val.length === 13) {
+            consultarRfcFacturacionPublica();
+        } else if (val.length < 12) {
+            ultimoRfcConsultado = '';
+            aplicarModoExistente(false, null);
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', function () {
+        if ((inpRfc.value || '').trim().length >= 12) {
+            consultarRfcFacturacionPublica();
+        }
+    });
+})();
+</script>
 </body>
 </html>

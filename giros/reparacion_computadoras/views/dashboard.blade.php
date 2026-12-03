@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ $configInternas['titulo_panel'] ?? 'Dashboard' }} — {{ $empresa->nombre ?? 'Taller' }}</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
     <style>
         :root {
             --taller-font: {{ $configInternas['fuente_familia'] ?? 'Inter, system-ui, -apple-system, sans-serif' }};
@@ -21,7 +22,8 @@
         body { font-family: var(--taller-font); background-color: var(--taller-bg); color: var(--taller-text); }
         .taller-card { background-color: var(--taller-card); border: 1px solid var(--taller-border); border-radius: var(--taller-radius); }
         .taller-surface { background-color: var(--taller-surface); border: 1px solid var(--taller-border); border-radius: var(--taller-radius); }
-            html, body { color-scheme: dark; }
+        .taller-input { background-color: var(--taller-surface); border: 1px solid var(--taller-border); border-radius: 0.5rem; color: var(--taller-text); }
+        html, body { color-scheme: dark; }
         ::-webkit-scrollbar { width: 10px; height: 10px; }
         ::-webkit-scrollbar-track { background: var(--taller-bg); }
         ::-webkit-scrollbar-thumb {
@@ -33,12 +35,7 @@
             background: var(--taller-primary);
         }
         * { scrollbar-width: thin; scrollbar-color: var(--taller-border) var(--taller-bg); }
-            html {
-            scroll-behavior: smooth;
-        }
-        main, section, .taller-card, .taller-input {
-            scroll-behavior: smooth;
-        }
+        html, main, section, .taller-card, .taller-input { scroll-behavior: smooth; }
     </style>
 </head>
 <body class="min-h-screen md:h-screen md:overflow-hidden flex flex-col md:flex-row antialiased">
@@ -51,6 +48,9 @@
                 <p class="text-xs mt-1" style="color: var(--taller-muted);">
                     {{ ($configInternas['subtitulo_panel'] ?? '') !== '' ? $configInternas['subtitulo_panel'] : ('Sesión activa como ' . $usuario->email . ' (' . $usuario->rol_empresa . ')') }}
                 </p>
+            </div>
+            <div class="text-xs font-mono px-3 py-1.5 rounded-lg taller-surface" style="color: var(--taller-accent);">
+                Periodo: {{ $filtrosPeriodo['etiqueta'] }}
             </div>
         </header>
 
@@ -65,8 +65,8 @@
                     <p class="text-3xl font-bold mt-2" style="color: var(--taller-accent);">{{ $metricas['ordenes_listas'] }}</p>
                 </div>
                 <div class="taller-card p-5">
-                    <p class="text-xs" style="color: var(--taller-muted);">Refacciones en stock bajo</p>
-                    <p class="text-3xl font-bold mt-2">{{ $metricas['refacciones_bajas'] }}</p>
+                    <p class="text-xs" style="color: var(--taller-muted);">Tiempo prom. solución</p>
+                    <p class="text-3xl font-bold mt-2">{{ $analitica['promedio_horas_solucion'] }}<span class="text-sm font-normal ml-1" style="color: var(--taller-muted);">hrs</span></p>
                 </div>
                 <div class="taller-card p-5">
                     <p class="text-xs" style="color: var(--taller-muted);">Equipo de trabajo activo</p>
@@ -74,6 +74,143 @@
                 </div>
             </section>
         @endif
+
+        {{-- Filtro de sucursal (solo propietario) y periodo --}}
+        <form method="GET" action="{{ route('taller.computadoras.dashboard') }}" class="taller-card p-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end text-xs">
+                @if (! empty($esPropietario))
+                    <div>
+                        <label class="block mb-1" style="color: var(--taller-muted);">Sucursal</label>
+                        <select name="sucursal_id" class="w-full px-3 py-2 taller-input">
+                            <option value="">Todas las sucursales</option>
+                            @foreach (($sucursales ?? []) as $s)
+                                <option value="{{ $s->id }}" {{ ($filtroSucursal ?? '') === (string) $s->id ? 'selected' : '' }}>
+                                    #{{ $s->id }} — {{ $s->nombre }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                @else
+                    <input type="hidden" name="sucursal_id" value="{{ $sucursalFijaId ?? '' }}">
+                @endif
+                <div>
+                    <label class="block mb-1" style="color: var(--taller-muted);">Año</label>
+                    <select name="anio" class="w-full px-3 py-2 taller-input font-mono">
+                        @for ($y = $filtrosPeriodo['anio_actual']; $y >= $filtrosPeriodo['anio_actual'] - 4; $y--)
+                            <option value="{{ $y }}" {{ (int) $filtrosPeriodo['anio'] === $y ? 'selected' : '' }}>{{ $y }}</option>
+                        @endfor
+                    </select>
+                </div>
+                <div>
+                    <label class="block mb-1" style="color: var(--taller-muted);">Mes</label>
+                    <select name="mes" class="w-full px-3 py-2 taller-input">
+                        <option value="">Todo el año</option>
+                        @foreach ([1=>'Enero',2=>'Febrero',3=>'Marzo',4=>'Abril',5=>'Mayo',6=>'Junio',7=>'Julio',8=>'Agosto',9=>'Septiembre',10=>'Octubre',11=>'Noviembre',12=>'Diciembre'] as $mNum => $mNom)
+                            <option value="{{ $mNum }}" {{ (string) $filtrosPeriodo['mes'] === (string) $mNum ? 'selected' : '' }}>{{ $mNom }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="block mb-1" style="color: var(--taller-muted);">Día específico</label>
+                    <input type="date" name="dia" value="{{ $filtrosPeriodo['dia'] }}" class="w-full px-3 py-2 taller-input font-mono">
+                </div>
+                <div>
+                    <label class="block mb-1" style="color: var(--taller-muted);">Rango desde</label>
+                    <input type="date" name="fecha_inicio" value="{{ $filtrosPeriodo['fecha_inicio'] }}" class="w-full px-3 py-2 taller-input font-mono">
+                </div>
+                <div>
+                    <label class="block mb-1" style="color: var(--taller-muted);">Rango hasta</label>
+                    <input type="date" name="fecha_fin" value="{{ $filtrosPeriodo['fecha_fin'] }}" class="w-full px-3 py-2 taller-input font-mono">
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="submit" class="px-3.5 py-2 rounded-lg font-semibold" style="background-color: var(--taller-primary); color: #fff;">
+                        Aplicar
+                    </button>
+                    <a href="{{ route('taller.computadoras.dashboard') }}" class="px-3 py-2 rounded-lg taller-surface">
+                        Año curso
+                    </a>
+                </div>
+            </div>
+        </form>
+
+        {{-- Gráficas operativas: Servicios, Productos, Técnicos y Tiempos de solución --}}
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="taller-card p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold">Servicios más y menos solicitados</h2>
+                    <span class="text-[11px] font-mono" style="color: var(--taller-muted);">{{ $analitica['total_ordenes_periodo'] }} órdenes</span>
+                </div>
+                <div class="h-56">
+                    <canvas id="chartServicios"></canvas>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1 border-t" style="border-color: var(--taller-border);">
+                    <div>
+                        <span class="font-semibold" style="color: var(--taller-accent);">Más solicitados:</span>
+                        @forelse ($analitica['servicios_mas'] as $sName => $sCnt)
+                            <div class="truncate">{{ $sName }} <span class="font-mono">({{ $sCnt }})</span></div>
+                        @empty
+                            <div style="color: var(--taller-muted);">Sin datos</div>
+                        @endforelse
+                    </div>
+                    <div>
+                        <span class="font-semibold text-amber-300">Menos solicitados:</span>
+                        @forelse ($analitica['servicios_menos'] as $sName => $sCnt)
+                            <div class="truncate">{{ $sName }} <span class="font-mono">({{ $sCnt }})</span></div>
+                        @empty
+                            <div style="color: var(--taller-muted);">Sin datos</div>
+                        @endforelse
+                    </div>
+                </div>
+            </div>
+
+            <div class="taller-card p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold">Productos más y menos solicitados (POS)</h2>
+                    <span class="text-[11px] font-mono" style="color: var(--taller-muted);">Unidades</span>
+                </div>
+                <div class="h-56">
+                    <canvas id="chartProductos"></canvas>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1 border-t" style="border-color: var(--taller-border);">
+                    <div>
+                        <span class="font-semibold" style="color: var(--taller-accent);">Más solicitados:</span>
+                        @forelse ($analitica['productos_mas'] as $pName => $pCnt)
+                            <div class="truncate">{{ $pName }} <span class="font-mono">({{ $pCnt }})</span></div>
+                        @empty
+                            <div style="color: var(--taller-muted);">Sin ventas en el periodo</div>
+                        @endforelse
+                    </div>
+                    <div>
+                        <span class="font-semibold text-amber-300">Menos solicitados:</span>
+                        @forelse ($analitica['productos_menos'] as $pName => $pCnt)
+                            <div class="truncate">{{ $pName }} <span class="font-mono">({{ $pCnt }})</span></div>
+                        @empty
+                            <div style="color: var(--taller-muted);">Sin ventas en el periodo</div>
+                        @endforelse
+                    </div>
+                </div>
+            </div>
+
+            <div class="taller-card p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold">Servicios por técnico en el periodo</h2>
+                    <span class="text-[11px] font-mono" style="color: var(--taller-muted);">Órdenes asignadas</span>
+                </div>
+                <div class="h-56">
+                    <canvas id="chartTecnicos"></canvas>
+                </div>
+            </div>
+
+            <div class="taller-card p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold">Tiempos de solución de servicios (horas)</h2>
+                    <span class="text-[11px] font-mono" style="color: var(--taller-accent);">Prom: {{ $analitica['promedio_horas_solucion'] }} hrs</span>
+                </div>
+                <div class="h-56">
+                    <canvas id="chartTiempos"></canvas>
+                </div>
+            </div>
+        </section>
 
         @if(($configInternas['mostrar_ultimas_ordenes'] ?? true))
             <section class="taller-card p-5 space-y-4">
@@ -95,19 +232,19 @@
                             </thead>
                             <tbody class="divide-y" style="border-color: var(--taller-border);">
                                 @php
-    $badgeEstado = function (?string $est): array {
-        $k = mb_strtolower(trim((string) $est));
-        return match (true) {
-            str_contains($k, 'recep') || str_contains($k, 'recibid') => ['bg' => 'rgba(59, 130, 246, 0.16)', 'border' => 'rgba(59, 130, 246, 0.45)', 'text' => '#93c5fd'],
-            str_contains($k, 'diagn') => ['bg' => 'rgba(245, 158, 11, 0.16)', 'border' => 'rgba(245, 158, 11, 0.45)', 'text' => '#fcd34d'],
-            str_contains($k, 'repar') || str_contains($k, 'proceso') => ['bg' => 'rgba(139, 92, 246, 0.16)', 'border' => 'rgba(139, 92, 246, 0.45)', 'text' => '#c4b5fd'],
-            str_contains($k, 'listo') || str_contains($k, 'lista') => ['bg' => 'rgba(16, 185, 129, 0.16)', 'border' => 'rgba(16, 185, 129, 0.45)', 'text' => '#6ee7b7'],
-            str_contains($k, 'entreg') => ['bg' => 'rgba(100, 116, 139, 0.18)', 'border' => 'rgba(148, 163, 184, 0.45)', 'text' => '#cbd5e1'],
-            str_contains($k, 'cancel') => ['bg' => 'rgba(239, 68, 68, 0.16)', 'border' => 'rgba(239, 68, 68, 0.45)', 'text' => '#fca5a5'],
-            default => ['bg' => 'rgba(99, 102, 241, 0.16)', 'border' => 'rgba(99, 102, 241, 0.45)', 'text' => '#a5b4fc'],
-        };
-    };
-@endphp
+                                    $badgeEstado = function (?string $est): array {
+                                        $k = mb_strtolower(trim((string) $est));
+                                        return match (true) {
+                                            str_contains($k, 'recep') || str_contains($k, 'recibid') => ['bg' => 'rgba(59, 130, 246, 0.16)', 'border' => 'rgba(59, 130, 246, 0.45)', 'text' => '#93c5fd'],
+                                            str_contains($k, 'diagn') => ['bg' => 'rgba(245, 158, 11, 0.16)', 'border' => 'rgba(245, 158, 11, 0.45)', 'text' => '#fcd34d'],
+                                            str_contains($k, 'repar') || str_contains($k, 'proceso') => ['bg' => 'rgba(139, 92, 246, 0.16)', 'border' => 'rgba(139, 92, 246, 0.45)', 'text' => '#c4b5fd'],
+                                            str_contains($k, 'listo') || str_contains($k, 'lista') => ['bg' => 'rgba(16, 185, 129, 0.16)', 'border' => 'rgba(16, 185, 129, 0.45)', 'text' => '#6ee7b7'],
+                                            str_contains($k, 'entreg') => ['bg' => 'rgba(100, 116, 139, 0.18)', 'border' => 'rgba(148, 163, 184, 0.45)', 'text' => '#cbd5e1'],
+                                            str_contains($k, 'cancel') => ['bg' => 'rgba(239, 68, 68, 0.16)', 'border' => 'rgba(239, 68, 68, 0.45)', 'text' => '#fca5a5'],
+                                            default => ['bg' => 'rgba(99, 102, 241, 0.16)', 'border' => 'rgba(99, 102, 241, 0.45)', 'text' => '#a5b4fc'],
+                                        };
+                                    };
+                                @endphp
                                 @foreach($ultimasOrdenes as $orden)
                                     <tr>
                                         <td class="py-2.5 pr-3 font-mono">{{ $orden->folio ?? ('#' . $orden->id) }}</td>
@@ -123,108 +260,94 @@
             </section>
         @endif
     </main>
-        <script>
-        (function () {
-            if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                return;
+
+    <script>
+    (function () {
+        if (typeof Chart === 'undefined') return;
+        const rootStyle = getComputedStyle(document.documentElement);
+        const primaryColor = (rootStyle.getPropertyValue('--taller-primary') || '#6366f1').trim();
+        const accentColor = (rootStyle.getPropertyValue('--taller-accent') || '#10b981').trim();
+        const mutedColor = '#a1a1aa';
+        const gridColor = 'rgba(161, 161, 170, 0.14)';
+
+        const baseOpts = {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { labels: { color: '#e4e4e7', boxWidth: 12, font: { size: 11 } } }
+            },
+            scales: {
+                x: { ticks: { color: mutedColor, font: { size: 10 } }, grid: { color: gridColor } },
+                y: { beginAtZero: true, ticks: { color: mutedColor, font: { size: 10 } }, grid: { color: gridColor } }
             }
-            if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
-                return;
-            }
+        };
 
-            function getScrollContainer() {
-                const main = document.querySelector('main');
-                if (main && window.innerWidth >= 768) {
-                    const style = window.getComputedStyle(main);
-                    const canScrollMain = (style.overflowY === 'auto' || style.overflowY === 'scroll')
-                        && main.scrollHeight > main.clientHeight + 2;
-                    if (canScrollMain) {
-                        return { el: main, isWindow: false };
-                    }
-                }
-                return { el: window, isWindow: true };
-            }
+        const srvMas = @json($analitica['servicios_mas']);
+        const srvMenos = @json($analitica['servicios_menos']);
+        const srvLabels = Array.from(new Set([...Object.keys(srvMas), ...Object.keys(srvMenos)]));
+        new Chart(document.getElementById('chartServicios'), {
+            type: 'bar',
+            data: {
+                labels: srvLabels.length ? srvLabels : ['Sin datos'],
+                datasets: [{
+                    label: 'Solicitudes',
+                    data: srvLabels.length ? srvLabels.map(k => (srvMas[k] ?? srvMenos[k] ?? 0)) : [0],
+                    backgroundColor: primaryColor,
+                    borderRadius: 6
+                }]
+            },
+            options: baseOpts
+        });
 
-            let current = 0;
-            let desired = 0;
-            let rafId = null;
-            let activeTarget = null;
-            const ease = 0.065;
-            const deltaFactor = 0.85;
+        const prodMas = @json($analitica['productos_mas']);
+        const prodMenos = @json($analitica['productos_menos']);
+        const prodLabels = Array.from(new Set([...Object.keys(prodMas), ...Object.keys(prodMenos)]));
+        new Chart(document.getElementById('chartProductos'), {
+            type: 'bar',
+            data: {
+                labels: prodLabels.length ? prodLabels : ['Sin ventas'],
+                datasets: [{
+                    label: 'Unidades',
+                    data: prodLabels.length ? prodLabels.map(k => (prodMas[k] ?? prodMenos[k] ?? 0)) : [0],
+                    backgroundColor: accentColor,
+                    borderRadius: 6
+                }]
+            },
+            options: baseOpts
+        });
 
-            function getScrollPos(ctx) {
-                return ctx.isWindow ? window.scrollY : ctx.el.scrollTop;
-            }
+        const tecMap = @json($analitica['tecnicos_conteo']);
+        const tecLabels = Object.keys(tecMap);
+        new Chart(document.getElementById('chartTecnicos'), {
+            type: 'bar',
+            data: {
+                labels: tecLabels.length ? tecLabels : ['Sin asignar'],
+                datasets: [{
+                    label: 'Servicios asignados',
+                    data: tecLabels.length ? Object.values(tecMap) : [0],
+                    backgroundColor: accentColor,
+                    borderRadius: 6
+                }]
+            },
+            options: baseOpts
+        });
 
-            function setScrollPos(ctx, val) {
-                if (ctx.isWindow) {
-                    window.scrollTo(0, val);
-                } else {
-                    ctx.el.scrollTop = val;
-                }
-            }
-
-            function getMaxScroll(ctx) {
-                if (ctx.isWindow) {
-                    return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-                }
-                return Math.max(0, ctx.el.scrollHeight - ctx.el.clientHeight);
-            }
-
-            function step() {
-                if (!activeTarget) {
-                    rafId = null;
-                    return;
-                }
-
-                const actual = getScrollPos(activeTarget);
-                if (Math.abs(actual - current) > 3) {
-                    current = actual;
-                    desired = actual;
-                }
-
-                const maxScroll = getMaxScroll(activeTarget);
-                desired = Math.max(0, Math.min(maxScroll, desired));
-                current += (desired - current) * ease;
-
-                if (Math.abs(desired - current) < 0.35) {
-                    current = desired;
-                    setScrollPos(activeTarget, Math.round(current));
-                    rafId = null;
-                    return;
-                }
-
-                setScrollPos(activeTarget, current);
-                rafId = window.requestAnimationFrame(step);
-            }
-
-            document.addEventListener('wheel', function (e) {
-                if (e.ctrlKey || e.metaKey || e.altKey) return;
-                if (e.target && e.target.closest('input[type="range"], textarea, select, [data-no-smooth-scroll]')) return;
-
-                const ctx = getScrollContainer();
-                const maxScroll = getMaxScroll(ctx);
-                if (maxScroll <= 2) return;
-
-                let deltaY = e.deltaY;
-                if (e.deltaMode === 1) deltaY *= 32;
-                else if (e.deltaMode === 2) deltaY *= window.innerHeight;
-
-                e.preventDefault();
-
-                if (!activeTarget || activeTarget.el !== ctx.el || rafId === null) {
-                    activeTarget = ctx;
-                    current = getScrollPos(ctx);
-                    desired = current;
-                }
-
-                desired = Math.max(0, Math.min(maxScroll, desired + (deltaY * deltaFactor)));
-
-                if (rafId === null) {
-                    rafId = window.requestAnimationFrame(step);
-                }
-            }, { passive: false });
-        })();
+        const tiemposMap = @json($analitica['promedios_por_servicio']);
+        const tmpLabels = Object.keys(tiemposMap);
+        new Chart(document.getElementById('chartTiempos'), {
+            type: 'bar',
+            data: {
+                labels: tmpLabels.length ? tmpLabels : ['Sin entregas con fecha'],
+                datasets: [{
+                    label: 'Promedio horas solución',
+                    data: tmpLabels.length ? Object.values(tiemposMap) : [0],
+                    backgroundColor: primaryColor,
+                    borderRadius: 6
+                }]
+            },
+            options: baseOpts
+        });
+    })();
     </script>
 </body>
 </html>

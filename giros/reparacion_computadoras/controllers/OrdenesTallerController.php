@@ -358,6 +358,24 @@ class OrdenesTallerController extends Controller
         } catch (\Throwable $e) {
         }
 
+        $esGarantiaDetalle = str_contains(mb_strtolower((string) ($orden['servicio'] ?? '')), 'garantía')
+            || str_contains(mb_strtolower((string) ($orden['servicio'] ?? '')), 'garantia')
+            || str_contains(mb_strtolower((string) ($orden['falla_reportada'] ?? '')), '[garantía')
+            || str_contains(mb_strtolower((string) ($orden['falla_reportada'] ?? '')), '[garantia')
+            || str_starts_with(strtoupper((string) ($orden['folio'] ?? '')), 'ORD-GAR-');
+
+        $estadosGarantiaExclusivos = [
+            'Recepción por garantía',
+            'Diagnóstico por garantía',
+            'En reparación por garantía',
+            'Listo para entrega por garantía',
+            'Entregado por garantía',
+        ];
+
+        $estadosDisponibles = $esGarantiaDetalle
+            ? $estadosGarantiaExclusivos
+            : ['Recepción', 'Diagnóstico', 'En reparación', 'Listo para entrega', 'Entregada'];
+
         return view('taller_computadoras::orden_detalle', [
             'configInternas' => $configInternas,
             'usuario' => $usuario,
@@ -365,6 +383,8 @@ class OrdenesTallerController extends Controller
             'orden' => $orden,
             'equipoTrabajo' => $equipoTrabajo,
             'productosInventario' => $productosInventario,
+            'estadosDisponibles' => $estadosDisponibles,
+            'esGarantiaDetalle' => $esGarantiaDetalle,
         ]);
     }
 
@@ -409,7 +429,12 @@ class OrdenesTallerController extends Controller
             }
 
             // Mostrar únicamente órdenes del día en cuestión / turno activo cuando no hay una búsqueda por folio/cliente
-            if ($busqueda === '' && $filtroEstado === '') {
+            // (las órdenes por garantía activas permanecen visibles para seguimiento)
+            $esOrdenGarantia = str_contains(mb_strtolower((string) ($o['servicio'] ?? '')), 'garantía')
+                || str_contains(mb_strtolower((string) ($o['servicio'] ?? '')), 'garantia')
+                || str_contains(mb_strtolower((string) ($o['falla_reportada'] ?? '')), '[garantía')
+                || str_contains(mb_strtolower((string) ($o['falla_reportada'] ?? '')), '[garantia');
+            if ($busqueda === '' && $filtroEstado === '' && ! $esOrdenGarantia) {
                 $fechaRef = substr((string) ($o['actualizado_en'] ?? ($o['updated_at'] ?? ($o['created_at'] ?? ''))), 0, 10);
                 if ($fechaRef !== '' && $fechaRef !== $hoyFecha && $fechaRef !== $inicioTurno) {
                     return false;
@@ -676,7 +701,17 @@ class OrdenesTallerController extends Controller
                 return ['tipo' => 'error', 'mensaje' => 'Debes indicar el motivo de la cancelación (en acción de orden, equipo o nota) antes de cancelar la orden.'];
             }
 
-            if (($esReparacion || $esListo || $esEntregado) && isset($ord['autorizacion'])) {
+            $esOrdenGarantiaFlujo = str_contains(mb_strtolower((string) ($ord['servicio'] ?? '')), 'garantía')
+                || str_contains(mb_strtolower((string) ($ord['servicio'] ?? '')), 'garantia')
+                || str_contains(mb_strtolower((string) ($ord['falla_reportada'] ?? '')), '[garantía')
+                || str_contains(mb_strtolower((string) ($ord['falla_reportada'] ?? '')), '[garantia')
+                || str_starts_with(strtoupper((string) ($folio ?? ($ord['folio'] ?? ''))), 'ORD-GAR-');
+
+            if ($esOrdenGarantiaFlujo && ($esReparacion || $esListo || $esEntregado)) {
+                $ord['autorizacion'] = 'Garantía';
+            }
+
+            if (($esReparacion || $esListo || $esEntregado) && ! $esOrdenGarantiaFlujo && isset($ord['autorizacion'])) {
                 $resCotNorm = mb_strtolower(trim((string) ($ord['cotizacion_resumen'] ?? '')));
                 if (str_starts_with($resCotNorm, 'aceptados:')) {
                     $ord['autorizacion'] = 'Autorizada';
@@ -991,6 +1026,49 @@ class OrdenesTallerController extends Controller
 
         if (($resultado['tipo'] ?? 'status') === 'error') {
             return back()->with('error', $resultado['mensaje']);
+        }
+
+        try {
+            $filaOrdSync = $conn->table($tablaOrdenes)
+                ->where('empresa_id', $empresaId)
+                ->where('folio', $folio)
+                ->first();
+
+            if ($filaOrdSync) {
+                $esGarSync = str_contains(mb_strtolower((string) ($filaOrdSync->servicio ?? '')), 'garantía')
+                    || str_contains(mb_strtolower((string) ($filaOrdSync->servicio ?? '')), 'garantia')
+                    || str_contains(mb_strtolower((string) ($filaOrdSync->falla_reportada ?? '')), '[garantía')
+                    || str_contains(mb_strtolower((string) ($filaOrdSync->falla_reportada ?? '')), '[garantia')
+                    || str_starts_with(strtoupper((string) $folio), 'ORD-GAR-');
+
+                if ($esGarSync) {
+                    $estadoOrdActual = (string) ($filaOrdSync->estado ?? $datos['estado']);
+                    $mGar = [];
+                    if (preg_match('/\[GARANT[IÍ]A\s+([A-Z0-9\-]+)/iu', (string) ($filaOrdSync->falla_reportada ?? ''), $mGar)
+                        || preg_match('/\(([A-Z0-9\-]+)\)/u', (string) ($filaOrdSync->servicio ?? ''), $mGar)) {
+                        $folioGarRef = trim((string) $mGar[1]);
+                        $garRow = $conn->table('garantias_servicio_taller')
+                            ->where('empresa_id', $empresaId)
+                            ->where('folio_garantia', $folioGarRef)
+                            ->first();
+
+                        if ($garRow) {
+                            $lineaGar = $ahora . ' - ' . $estadoOrdActual . ' (' . ($usuario->name ?? 'Taller') . ')';
+                            $bitacoraGar = trim((string) ($garRow->seguimiento_garantia ?? ''));
+                            $bitacoraGar = $bitacoraGar !== '' ? ($bitacoraGar . "\n" . $lineaGar) : $lineaGar;
+
+                            $conn->table('garantias_servicio_taller')
+                                ->where('id', $garRow->id)
+                                ->update([
+                                    'estado_garantia' => $estadoOrdActual,
+                                    'seguimiento_garantia' => $bitacoraGar,
+                                    'updated_at' => now(),
+                                ]);
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
         }
 
         return back()->with('status', $resultado['mensaje']);

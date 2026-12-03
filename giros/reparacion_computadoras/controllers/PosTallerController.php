@@ -296,6 +296,9 @@ class PosTallerController
             }
         }
 
+        $folioOrdenVinculada = trim((string) ($datos['orden_folio'] ?? ($request->input('orden_folio') ?? '')));
+        $esEntregaGarantiaPos = $folioOrdenVinculada !== '' && str_starts_with(strtoupper($folioOrdenVinculada), 'ORD-GAR-');
+
         // 4. Normalizar productos y servicios manuales y calcular importes
         $itemsNormalizados = [];
         $subtotal = 0.0;
@@ -339,7 +342,7 @@ class PosTallerController
                     'subtotal' => $lineaSubtotal,
                 ];
             } else {
-                if ($descripcion === '' || $precio <= 0) {
+                if ($descripcion === '' || ($precio <= 0 && ! $esEntregaGarantiaPos)) {
                     throw ValidationException::withMessages([
                         'items_json' => 'Los conceptos o servicios manuales requieren descripción y precio mayor a cero.',
                     ]);
@@ -368,6 +371,19 @@ class PosTallerController
 
         $subtotal = round($subtotal, 2);
         $descuento = min($subtotal, round((float) ($datos['descuento'] ?? 0), 2));
+                $creditoAplicadoPos = 0.0;
+        if ($aplicarCreditoPos && $clienteNombre !== '') {
+            try {
+                $infoCred = FacturacionTallerController::obtenerSaldoCreditoCliente((int) ($usuario->empresa_id ?? 1), $clienteNombre);
+                $dispCred = round((float) ($infoCred['saldo_disponible'] ?? 0), 2);
+                if ($dispCred > 0) {
+                    $baseCobro = max(0.0, $subtotal - $descuento);
+                    $creditoAplicadoPos = min($dispCred, $baseCobro);
+                    $descuento = round($descuento + $creditoAplicadoPos, 2);
+                }
+            } catch (\Throwable) {
+            }
+        }
         $total = round(max(0.0, $subtotal - $descuento), 2);
 
         // 5. Validar y normalizar formas de pago (simple o mixto de 2 partes)
@@ -507,6 +523,7 @@ class PosTallerController
             : 'Cliente Mostrador';
         $clienteTelefono = trim((string) ($datos['cliente_telefono'] ?? '')) ?: null;
         $ordenFolio = trim((string) ($datos['orden_folio'] ?? '')) ?: null;
+        $aplicarCreditoPos = $request->boolean('aplicar_credito_tienda');
         $notasBase = trim((string) ($datos['notas'] ?? ''));
         $notas = trim(implode(' | ', array_filter([$desgloseTexto, $notasBase]))) ?: null;
 
@@ -601,6 +618,13 @@ class PosTallerController
                     $total,
                     (string) ($usuario->name ?? 'Mostrador')
                 );
+            }
+
+            if ($creditoAplicadoPos > 0) {
+                try {
+                    FacturacionTallerController::aplicarSaldoCreditoCliente((int) ($usuario->empresa_id ?? 1), $clienteNombre, $creditoAplicadoPos, $folio);
+                } catch (\Throwable) {
+                }
             }
 
             return $id;
@@ -724,19 +748,22 @@ class PosTallerController
         string $usuarioNombre
     ): void {
         $rutaOrdenes = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_ordenes.json");
-        if (! is_file($rutaOrdenes)) {
-            return;
-        }
+        $lista = [];
+        $esListaRaiz = true;
+        $decoded = [];
+        $tieneJson = false;
 
-        $decoded = json_decode((string) file_get_contents($rutaOrdenes), true);
-        if (! is_array($decoded)) {
-            return;
-        }
-
-        $esListaRaiz = array_is_list($decoded);
-        $lista = $esListaRaiz ? $decoded : ($decoded['ordenes'] ?? []);
-        if (! is_array($lista)) {
-            return;
+        if (is_file($rutaOrdenes)) {
+            $decodedTmp = json_decode((string) file_get_contents($rutaOrdenes), true);
+            if (is_array($decodedTmp)) {
+                $decoded = $decodedTmp;
+                $esListaRaiz = array_is_list($decoded);
+                $listaTmp = $esListaRaiz ? $decoded : ($decoded['ordenes'] ?? []);
+                if (is_array($listaTmp)) {
+                    $lista = $listaTmp;
+                    $tieneJson = true;
+                }
+            }
         }
 
         $ahora = now()->format('Y-m-d H:i');
@@ -756,7 +783,15 @@ class PosTallerController
                 continue;
             }
 
-            $ord['estado'] = 'Entregado';
+            $esGarCierre = str_starts_with(strtoupper(trim((string) ($ord['folio'] ?? $ordenFolio))), 'ORD-GAR-')
+                || str_contains(mb_strtolower((string) ($ord['servicio'] ?? '')), 'garantía')
+                || str_contains(mb_strtolower((string) ($ord['servicio'] ?? '')), 'garantia')
+                || str_contains(mb_strtolower((string) ($ord['falla_reportada'] ?? '')), '[garantía')
+                || str_contains(mb_strtolower((string) ($ord['falla_reportada'] ?? '')), '[garantia');
+
+            $estadoFinalPos = $esGarCierre ? 'Entregado por garantía' : 'Entregado';
+
+            $ord['estado'] = $estadoFinalPos;
             $ord['fecha_entrega'] = $ahora;
             $ord['actualizado_en'] = $ahora;
             $ord['cobrado_en_pos_folio'] = $folioPos;
@@ -767,19 +802,108 @@ class PosTallerController
 
             $ord['historial'] = is_array($ord['historial'] ?? null) ? $ord['historial'] : [];
             $ord['historial'][] = [
-                'estado' => 'Entregado',
-                'nota' => "Orden cobrada en POS ({$folioPos}) por $" . number_format($montoCobrado, 2) . " y entregada al cliente por {$usuarioNombre}.",
+                'estado' => $estadoFinalPos,
+                'nota' => $esGarCierre
+                    ? "Equipo entregado por garantía en mostrador/POS ({$folioPos}, sin cobro) por {$usuarioNombre}."
+                    : "Orden cobrada en POS ({$folioPos}) por $" . number_format($montoCobrado, 2) . " y entregada al cliente por {$usuarioNombre}.",
                 'fecha' => $ahora,
             ];
+
+            try {
+                $dbCfg = config('database.connections.' . config('database.default'));
+                $dbCfg['database'] = 'erp_reparacion_computadoras';
+                config(['database.connections.taller_pos_gar_sync' => $dbCfg]);
+                $dbG = \Illuminate\Support\Facades\DB::connection('taller_pos_gar_sync');
+                $scG = \Illuminate\Support\Facades\Schema::connection('taller_pos_gar_sync');
+
+                if ($scG->hasTable('ordenes_reparacion')) {
+                    $filaOrdBd = $dbG->table('ordenes_reparacion')
+                        ->where('empresa_id', $empresaId)
+                        ->where('folio', $ordenFolio)
+                        ->first();
+                    if ($filaOrdBd) {
+                        $dbG->table('ordenes_reparacion')
+                            ->where('id', $filaOrdBd->id)
+                            ->update([
+                                'estado' => $estadoFinalPos,
+                                'actualizado_en' => $ahora,
+                                'updated_at' => now(),
+                            ]);
+
+                        if ($scG->hasTable('garantias_servicio_taller')) {
+                            $mG = [];
+                            if (preg_match('/\[GARANT[IÍ]A\s+([A-Z0-9\-]+)/iu', (string) ($filaOrdBd->falla_reportada ?? ''), $mG)
+                                || preg_match('/\(([A-Z0-9\-]+)\)/u', (string) ($filaOrdBd->servicio ?? ''), $mG)) {
+                                $dbG->table('garantias_servicio_taller')
+                                    ->where('empresa_id', $empresaId)
+                                    ->where('folio_garantia', trim((string) $mG[1]))
+                                    ->update([
+                                        'estado_garantia' => $estadoFinalPos,
+                                        'updated_at' => now(),
+                                    ]);
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+            }
 
             $modificada = true;
             break;
         }
         unset($ord);
 
-        if ($modificada) {
+        if ($modificada && $tieneJson) {
             $payload = $esListaRaiz ? array_values($lista) : array_merge($decoded, ['ordenes' => array_values($lista)]);
             file_put_contents($rutaOrdenes, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        }
+
+        try {
+            $dbCfg = config('database.connections.' . config('database.default'));
+            $dbCfg['database'] = 'erp_reparacion_computadoras';
+            config(['database.connections.taller_pos_cierre_bd' => $dbCfg]);
+            $dbC = DB::connection('taller_pos_cierre_bd');
+            $scC = Schema::connection('taller_pos_cierre_bd');
+
+            if ($scC->hasTable('ordenes_reparacion')) {
+                $filaOrdC = $dbC->table('ordenes_reparacion')
+                    ->where('empresa_id', $empresaId)
+                    ->where('folio', $ordenFolio)
+                    ->first();
+
+                if ($filaOrdC) {
+                    $esGarC = str_starts_with(strtoupper(trim((string) ($filaOrdC->folio ?? $ordenFolio))), 'ORD-GAR-')
+                        || str_contains(mb_strtolower((string) ($filaOrdC->servicio ?? '')), 'garantía')
+                        || str_contains(mb_strtolower((string) ($filaOrdC->servicio ?? '')), 'garantia')
+                        || str_contains(mb_strtolower((string) ($filaOrdC->falla_reportada ?? '')), '[garantía')
+                        || str_contains(mb_strtolower((string) ($filaOrdC->falla_reportada ?? '')), '[garantia');
+
+                    $estadoCierreBd = $esGarC ? 'Entregado por garantía' : 'Entregado';
+
+                    $dbC->table('ordenes_reparacion')
+                        ->where('id', $filaOrdC->id)
+                        ->update([
+                            'estado' => $estadoCierreBd,
+                            'actualizado_en' => $ahora,
+                            'updated_at' => now(),
+                        ]);
+
+                    if ($esGarC && $scC->hasTable('garantias_servicio_taller')) {
+                        $mG = [];
+                        if (preg_match('/\[GARANT[IÍ]A\s+([A-Z0-9\-]+)/iu', (string) ($filaOrdC->falla_reportada ?? ''), $mG)
+                            || preg_match('/\(([A-Z0-9\-]+)\)/u', (string) ($filaOrdC->servicio ?? ''), $mG)) {
+                            $dbC->table('garantias_servicio_taller')
+                                ->where('empresa_id', $empresaId)
+                                ->where('folio_garantia', trim((string) $mG[1]))
+                                ->update([
+                                    'estado_garantia' => $estadoCierreBd,
+                                    'updated_at' => now(),
+                                ]);
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable) {
         }
     }
 

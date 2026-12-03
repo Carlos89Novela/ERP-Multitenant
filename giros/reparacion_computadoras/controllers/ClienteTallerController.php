@@ -377,6 +377,13 @@ class ClienteTallerController extends Controller
 
         $sucursalesPortal = $this->obtenerSucursalesPortal($empresaId);
 
+        $regimenesSat = $schema->hasTable('sat_regimenes_fiscales')
+            ? $conn->table('sat_regimenes_fiscales')->where('activo', true)->orderBy('clave')->get()
+            : collect();
+        $usosCfdiSat = $schema->hasTable('sat_usos_cfdi')
+            ? $conn->table('sat_usos_cfdi')->where('activo', true)->orderBy('clave')->get()
+            : collect();
+
         return view('taller_computadoras::cliente.portal', [
             'empresa' => $empresa,
             'config' => $config,
@@ -388,6 +395,8 @@ class ClienteTallerController extends Controller
             'folioBuscado' => $folioBuscado,
             'ordenFolio' => $ordenFolio,
             'estados' => self::ESTADOS,
+            'regimenesSat' => $regimenesSat,
+            'usosCfdiSat' => $usosCfdiSat,
         ]);
     }
 
@@ -772,5 +781,126 @@ class ClienteTallerController extends Controller
         }
 
         return [];
+    }
+
+    /**
+     * Guarda o actualiza los datos de facturación opcionales del cliente autenticado
+     * para reutilizarlos en futuras facturaciones.
+     */
+    public function guardarDatosFacturacion(Request $request): RedirectResponse
+    {
+        $empresa = $this->resolverEmpresa();
+        $empresaId = (int) $empresa->id;
+        $cliente = $this->clienteActual($request, $empresaId);
+        if (! $cliente) {
+            return redirect()->route('taller.computadoras.cliente.login');
+        }
+
+        $datos = $request->validate([
+            'rfc' => ['nullable', 'string', 'max:20'],
+            'razon_social' => ['nullable', 'string', 'max:220'],
+            'codigo_postal' => ['nullable', 'string', 'max:10'],
+            'regimen_fiscal' => ['nullable', 'string', 'max:15'],
+            'uso_cfdi' => ['nullable', 'string', 'max:15'],
+            'correo_facturacion' => ['nullable', 'email', 'max:160'],
+            'alias' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $this->conexionGiro();
+        $conn = DB::connection(self::CONEXION_GIRO);
+        $schema = Schema::connection(self::CONEXION_GIRO);
+
+        $rfc = strtoupper(trim((string) ($datos['rfc'] ?? '')));
+        $razon = trim((string) ($datos['razon_social'] ?? '')) ?: null;
+        $cp = trim((string) ($datos['codigo_postal'] ?? '')) ?: null;
+        $reg = trim((string) ($datos['regimen_fiscal'] ?? '')) ?: null;
+        $uso = trim((string) ($datos['uso_cfdi'] ?? '')) ?: null;
+        $correo = trim((string) ($datos['correo_facturacion'] ?? '')) ?: null;
+        $alias = trim((string) ($datos['alias'] ?? '')) ?: 'Perfil fiscal';
+        $ahora = now();
+
+        if ($rfc !== '' && $schema->hasTable('datos_fiscales_taller') && $schema->hasTable('cliente_datos_fiscales')) {
+            $df = $conn->table('datos_fiscales_taller')
+                ->where('empresa_id', $empresaId)
+                ->where('rfc', $rfc)
+                ->first();
+
+            $payloadDf = [
+                'razon_social' => $razon,
+                'codigo_postal' => $cp,
+                'regimen_fiscal' => $reg,
+                'uso_cfdi' => $uso,
+                'correo_facturacion' => $correo,
+                'updated_at' => $ahora,
+            ];
+
+            if ($df) {
+                $conn->table('datos_fiscales_taller')->where('id', (int) $df->id)->update($payloadDf);
+                $dfId = (int) $df->id;
+            } else {
+                $dfId = (int) $conn->table('datos_fiscales_taller')->insertGetId(array_merge($payloadDf, [
+                    'empresa_id' => $empresaId,
+                    'rfc' => $rfc,
+                    'created_at' => $ahora,
+                ]));
+            }
+
+            $conn->table('cliente_datos_fiscales')->where('cliente_id', (int) $cliente->id)->update([
+                'predeterminado' => false,
+                'updated_at' => $ahora,
+            ]);
+
+            $piv = $conn->table('cliente_datos_fiscales')
+                ->where('cliente_id', (int) $cliente->id)
+                ->where('dato_fiscal_id', $dfId)
+                ->first();
+
+            if ($piv) {
+                $conn->table('cliente_datos_fiscales')->where('id', (int) $piv->id)->update([
+                    'alias' => $alias,
+                    'predeterminado' => true,
+                    'updated_at' => $ahora,
+                ]);
+            } else {
+                $conn->table('cliente_datos_fiscales')->insert([
+                    'empresa_id' => $empresaId,
+                    'cliente_id' => (int) $cliente->id,
+                    'dato_fiscal_id' => $dfId,
+                    'alias' => $alias,
+                    'predeterminado' => true,
+                    'created_at' => $ahora,
+                    'updated_at' => $ahora,
+                ]);
+            }
+        }
+
+        // Mantener último perfil usado como referencia rápida en clientes_taller sin restringir N:M
+        $updateCli = [];
+        foreach (['rfc', 'razon_social', 'codigo_postal', 'regimen_fiscal', 'uso_cfdi', 'correo_facturacion'] as $campo) {
+            if ($schema->hasColumn('clientes_taller', $campo)) {
+                $val = trim((string) ($datos[$campo] ?? ''));
+                if ($campo === 'rfc') $val = strtoupper($val);
+                $updateCli[$campo] = $val !== '' ? $val : null;
+            }
+        }
+        if (! empty($updateCli)) {
+            $updateCli['updated_at'] = $ahora;
+            $conn->table('clientes_taller')
+                ->where('id', (int) $cliente->id)
+                ->where('empresa_id', $empresaId)
+                ->update($updateCli);
+        }
+
+        $rutaPortal = \Illuminate\Support\Facades\Route::has('taller.computadoras.cliente.portal')
+            ? 'taller.computadoras.cliente.portal'
+            : (\Illuminate\Support\Facades\Route::has('taller.computadoras.cliente') ? 'taller.computadoras.cliente' : null);
+
+        if ($rutaPortal) {
+            return redirect()
+                ->route($rutaPortal, ['tab' => 'facturacion'])
+                ->with('status', 'Datos fiscales guardados y vinculados a tu cuenta (puedes registrar varios RFC).');
+        }
+
+        return back()->with('status', 'Datos fiscales guardados y vinculados a tu cuenta.');
     }
 }

@@ -178,6 +178,8 @@ class FacturacionTallerController extends Controller
      */
     public function portalPublico(Request $request)
     {
+        try { static::facturarPendientesPublicoGeneralTresDias(); } catch (\Throwable) {}
+
         $empresaId = (int) ($request->query('empresa_id') ?: $request->session()->get('taller_empresa_id', 1) ?: 1);
         $config = class_exists(AutogestionTallerController::class)
             ? AutogestionTallerController::cargarConfiguracionPublica($empresaId)
@@ -215,6 +217,34 @@ class FacturacionTallerController extends Controller
             }
         }
 
+        $datosFiscalesCliente = null;
+        if ($ventaEncontrada) {
+            try {
+                $connCli = static::conexion();
+                $schCli = Schema::connection($connCli->getName());
+                if ($schCli->hasTable('clientes_taller')) {
+                    $qCli = $connCli->table('clientes_taller');
+                    if (! empty($ventaEncontrada->cliente_id)) {
+                        $qCli->where('id', (int) $ventaEncontrada->cliente_id);
+                    } elseif (! empty($ventaEncontrada->cliente_nombre)) {
+                        $qCli->where('nombre', trim((string) $ventaEncontrada->cliente_nombre));
+                    }
+                    $cliRow = $qCli->first();
+                    if ($cliRow) {
+                        $datosFiscalesCliente = [
+                            'rfc' => $cliRow->rfc ?? '',
+                            'razon_social' => $cliRow->razon_social ?? '',
+                            'codigo_postal' => $cliRow->codigo_postal ?? '',
+                            'regimen_fiscal' => $cliRow->regimen_fiscal ?? '616',
+                            'uso_cfdi' => $cliRow->uso_cfdi ?? 'G03',
+                            'correo' => $cliRow->correo_facturacion ?? ($cliRow->email ?? ''),
+                        ];
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
         return View::make('taller_computadoras::publica.facturacion', [
             'empresaId' => $empresaId,
             'config' => $config,
@@ -225,6 +255,7 @@ class FacturacionTallerController extends Controller
             'errorBusqueda' => $errorBusqueda,
             'regimenes' => static::regimenesFiscalesSat(),
             'usosCfdi' => static::usosCfdiSat(),
+            'datosFiscalesCliente' => $datosFiscalesCliente,
             'canal' => 'portal',
         ]);
     }
@@ -531,5 +562,587 @@ class FacturacionTallerController extends Controller
         } catch (\Throwable $e) {
             Log::warning('No se pudo enviar correo de factura ' . ($factura->folio_factura ?? '') . ': ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Emite automáticamente una Nota de Crédito (CFDI Egreso, relación 01, uso G02)
+     * vinculada a una devolución o garantía de accesorio y a su venta/factura de origen.
+     */
+    public static function emitirNotaCreditoPorDevolucion(array $params): ?object
+    {
+        $conn = static::conexion();
+        $schema = Schema::connection('taller_rep_db');
+        if (! $schema->hasTable('notas_credito_taller')) {
+            return null;
+        }
+
+        $empresaId = (int) ($params['empresa_id'] ?? 1);
+        $sucursalId = isset($params['sucursal_id']) ? (int) $params['sucursal_id'] : null;
+        $devolucionId = isset($params['devolucion_accesorio_id']) ? (int) $params['devolucion_accesorio_id'] : null;
+        $folioDevolucion = trim((string) ($params['folio_devolucion'] ?? ''));
+        $folioVenta = trim((string) ($params['folio_venta'] ?? ''));
+        $sku = trim((string) ($params['sku'] ?? ''));
+        $concepto = trim((string) ($params['concepto'] ?? 'Devolución / Garantía de artículo'));
+        $cantidad = max(1, (float) ($params['cantidad'] ?? 1));
+        $clienteNombre = trim((string) ($params['cliente_nombre'] ?? ''));
+
+        if ($folioVenta === '') {
+            return null;
+        }
+
+        return $conn->transaction(function () use (
+            $conn,
+            $schema,
+            $empresaId,
+            $sucursalId,
+            $devolucionId,
+            $folioDevolucion,
+            $folioVenta,
+            $sku,
+            $concepto,
+            $cantidad,
+            $clienteNombre
+        ) {
+            if ($devolucionId) {
+                $existente = $conn->table('notas_credito_taller')
+                    ->where('devolucion_accesorio_id', $devolucionId)
+                    ->where('estado', 'emitida')
+                    ->first();
+                if ($existente) {
+                    return $existente;
+                }
+            }
+
+            $venta = $schema->hasTable('ventas_pos_taller')
+                ? $conn->table('ventas_pos_taller')
+                    ->where('empresa_id', $empresaId)
+                    ->where('folio', $folioVenta)
+                    ->first()
+                : null;
+
+            $facturaOrigen = null;
+            if ($schema->hasTable('facturas_taller')) {
+                $qFac = $conn->table('facturas_taller')
+                    ->where('empresa_id', $empresaId)
+                    ->where('estado', 'emitida');
+                if ($venta && ! empty($venta->factura_id)) {
+                    $facturaOrigen = (clone $qFac)->where('id', (int) $venta->factura_id)->first();
+                }
+                if (! $facturaOrigen) {
+                    $facturaOrigen = (clone $qFac)->where('folio_venta', $folioVenta)->first();
+                }
+            }
+
+            $precioUnitario = 0.0;
+            $esServicioConcepto = (bool) preg_match('/\b(servicio|mano de obra|instalaci[oó]n|reparaci[oó]n|diagn[oó]stico|mantenimiento)\b/i', $concepto);
+
+            if (! $esServicioConcepto && $venta && $schema->hasTable('detalle_ventas_pos_taller')) {
+                $itemsProducto = $conn->table('detalle_ventas_pos_taller')
+                    ->where('venta_pos_id', (int) $venta->id)
+                    ->where(function ($q) {
+                        $q->whereNull('tipo_item')->orWhere('tipo_item', '!=', 'servicio');
+                    })
+                    ->get();
+
+                $det = null;
+                if ($sku !== '') {
+                    $det = $itemsProducto->first(fn ($it) => strcasecmp(trim((string) ($it->codigo_sku ?? '')), $sku) === 0);
+                }
+                if (! $det && $concepto !== '') {
+                    $det = $itemsProducto->first(fn ($it) => mb_stripos((string) ($it->descripcion ?? ''), $concepto) !== false);
+                }
+                if ($det) {
+                    $precioUnitario = (float) ($det->precio_unitario ?? 0);
+                }
+            }
+
+            if (! $esServicioConcepto && $precioUnitario <= 0 && $schema->hasTable('productos_taller')) {
+                $qProd = $conn->table('productos_taller')->where('empresa_id', $empresaId);
+                $prod = $sku !== ''
+                    ? (clone $qProd)->where('sku', $sku)->first()
+                    : (clone $qProd)->where('nombre', $concepto)->first();
+                if ($prod) {
+                    $precioUnitario = (float) ($prod->precio_venta ?? 0);
+                }
+            }
+
+            // Los servicios no tienen devolución: si no se identifica el producto, el importe devuelto es $0.00 (nunca el total del ticket con servicio)
+            $total = $esServicioConcepto ? 0.0 : round(max(0.0, $precioUnitario) * max(1.0, $cantidad), 2);
+            $subtotal = round($total / 1.16, 2);
+            $iva = round($total - $subtotal, 2);
+
+            $rfc = $facturaOrigen->rfc ?? 'XAXX010101000';
+            $razonSocial = $facturaOrigen->razon_social
+                ?? ($clienteNombre !== '' ? mb_strtoupper($clienteNombre) : (! empty($venta->cliente_nombre) ? mb_strtoupper((string) $venta->cliente_nombre) : 'PÚBLICO EN GENERAL'));
+
+            $consecutivo = (int) $conn->table('notas_credito_taller')
+                ->where('empresa_id', $empresaId)
+                ->count() + 1;
+
+            $folioNc = 'NC-' . date('Y') . '-' . str_pad((string) $consecutivo, 5, '0', STR_PAD_LEFT);
+            $uuidNc = (string) Str::uuid();
+
+            $obs = $facturaOrigen
+                ? "Nota de crédito relacionada (01) a factura {$facturaOrigen->folio_factura} (UUID {$facturaOrigen->uuid_fiscal}) por devolución {$folioDevolucion}."
+                : "Nota de crédito emitida por devolución {$folioDevolucion} sobre ticket {$folioVenta} (sin factura individual previa).";
+
+            $ncId = $conn->table('notas_credito_taller')->insertGetId([
+                'empresa_id' => $empresaId,
+                'sucursal_id' => $sucursalId ?? ($venta->sucursal_id ?? null),
+                'devolucion_accesorio_id' => $devolucionId,
+                'venta_pos_id' => $venta->id ?? null,
+                'factura_origen_id' => $facturaOrigen->id ?? null,
+                'folio_nota_credito' => $folioNc,
+                'folio_devolucion' => $folioDevolucion !== '' ? $folioDevolucion : null,
+                'folio_venta' => $folioVenta,
+                'folio_factura_origen' => $facturaOrigen->folio_factura ?? null,
+                'uuid_factura_origen' => $facturaOrigen->uuid_fiscal ?? null,
+                'tipo_relacion_sat' => '01',
+                'rfc' => $rfc,
+                'razon_social' => $razonSocial,
+                'uso_cfdi' => 'G02',
+                'sku' => $sku !== '' ? $sku : null,
+                'concepto' => $concepto,
+                'cantidad' => $cantidad,
+                'subtotal' => $subtotal,
+                'iva' => $iva,
+                'total' => $total,
+                'uuid_fiscal' => $uuidNc,
+                'estado' => 'emitida',
+                'observaciones' => $obs,
+                'emitida_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            if ($devolucionId && $schema->hasTable('devoluciones_garantias_accesorios_taller')) {
+                $conn->table('devoluciones_garantias_accesorios_taller')
+                    ->where('id', $devolucionId)
+                    ->update([
+                        'nota_credito_id' => $ncId,
+                        'nota_credito_folio' => $folioNc,
+                        'updated_at' => now(),
+                    ]);
+            }
+
+            return $conn->table('notas_credito_taller')->where('id', $ncId)->first();
+        });
+    }
+
+    /**
+     * Factura automáticamente al Público en General (XAXX010101000, Régimen 616, Uso S01)
+     * todas las ventas completadas que hayan cumplido 3 días naturales sin facturarse
+     * (por ejemplo, si hubo 10 ventas y 3 se facturaron, al final del día 3 factura las 7 restantes).
+     */
+    public static function facturarPendientesPublicoGeneralTresDias(?int $empresaId = null): int
+    {
+        $conn = static::conexion();
+        $schema = Schema::connection('taller_rep_db');
+        if (! $schema->hasTable('ventas_pos_taller') || ! $schema->hasTable('facturas_taller')) {
+            return 0;
+        }
+
+        $limiteFecha = now()->subDays(3)->endOfDay();
+
+        $qVentas = $conn->table('ventas_pos_taller as v')
+            ->leftJoin('facturas_taller as f', function ($join) {
+                $join->on('f.venta_pos_id', '=', 'v.id')
+                    ->where('f.estado', '=', 'emitida');
+            })
+            ->whereNull('f.id')
+            ->where(function ($q) {
+                $q->whereNull('v.factura_id')->orWhere('v.factura_id', 0);
+            })
+            ->where('v.estado', 'completada')
+            ->where('v.total', '>', 0)
+            ->whereRaw('COALESCE(v.vendido_at, v.created_at) <= ?', [$limiteFecha->toDateTimeString()])
+            ->select('v.*')
+            ->orderBy('v.id');
+
+        if ($empresaId !== null) {
+            $qVentas->where('v.empresa_id', $empresaId);
+        }
+
+        $pendientes = $qVentas->get();
+        if ($pendientes->isEmpty()) {
+            return 0;
+        }
+
+        $ctrl = new static();
+        $emitidas = 0;
+
+        foreach ($pendientes as $venta) {
+            $cpSucursal = '00000';
+            try {
+                if (! empty($venta->sucursal_id) && $schema->hasTable('sucursales_taller')) {
+                    $suc = $conn->table('sucursales_taller')->where('id', (int) $venta->sucursal_id)->first();
+                    if ($suc && ! empty($suc->codigo_postal)) {
+                        $cpSucursal = trim((string) $suc->codigo_postal);
+                    }
+                }
+            } catch (\Throwable) {
+            }
+
+            $ctrl->emitirFacturaParaVenta($venta, [
+                'rfc' => 'XAXX010101000',
+                'razon_social' => 'PÚBLICO EN GENERAL',
+                'codigo_postal' => $cpSucursal,
+                'regimen_fiscal' => '616',
+                'uso_cfdi' => 'S01',
+                'correo' => null,
+                'observaciones' => 'Factura automática al Público en General tras cumplirse 3 días sin solicitud de factura individual.',
+            ], 'auto_publico_general');
+
+            $emitidas++;
+        }
+
+        return $emitidas;
+    }
+
+    /**
+     * Registra en auditoría la resolución de devolución/garantía y vincula saldo a favor al cliente
+     * SOLO si el cliente tiene registro en clientes_taller. Si no está registrado (público en general),
+     * no acumula crédito en tienda y deja constancia en auditoría.
+     */
+    public static function registrarResolucionCreditoDevolucion(array $params): array
+    {
+        $conn = static::conexion();
+        $schema = Schema::connection('taller_rep_db');
+        if (! $schema->hasTable('creditos_cliente_taller')) {
+            return ['credito_guardado' => false, 'motivo' => 'Sin tabla de créditos'];
+        }
+
+        $empresaId = (int) ($params['empresa_id'] ?? 1);
+        $clienteNombre = trim((string) ($params['cliente_nombre'] ?? ''));
+        $folioNc = trim((string) ($params['folio_nota_credito'] ?? ''));
+        $folioDev = trim((string) ($params['folio_devolucion'] ?? ''));
+        $folioVenta = trim((string) ($params['folio_venta'] ?? ''));
+        $modalidad = trim((string) ($params['modalidad'] ?? 'reembolso_efectivo'));
+        $destinoDif = trim((string) ($params['destino_diferencia'] ?? ''));
+        $montoBase = round((float) ($params['monto_base'] ?? 0), 2);
+        $montoDif = round((float) ($params['monto_diferencia'] ?? 0), 2);
+
+        $quiereCredito = ($modalidad === 'credito_tienda')
+            || ($modalidad === 'cambio_menor_valor' && $destinoDif === 'credito_tienda');
+
+        $montoCredito = 0.0;
+        if ($modalidad === 'credito_tienda') {
+            $montoCredito = $montoBase;
+        } elseif ($modalidad === 'cambio_menor_valor' && $destinoDif === 'credito_tienda') {
+            $montoCredito = $montoDif > 0 ? $montoDif : $montoBase;
+        }
+
+        $clienteReg = null;
+        if ($clienteNombre !== '' && $schema->hasTable('clientes_taller')) {
+            $clienteReg = $conn->table('clientes_taller')
+                ->where('empresa_id', $empresaId)
+                ->where(function ($q) use ($clienteNombre) {
+                    $q->whereRaw('LOWER(TRIM(nombre)) = ?', [mb_strtolower($clienteNombre)])
+                      ->orWhere('nombre', 'like', '%' . $clienteNombre . '%');
+                })
+                ->first();
+        }
+
+        $ahora = now()->format('Y-m-d H:i');
+        $lineaAuditoria = "[{$ahora}] Dev {$folioDev} | Ticket {$folioVenta} | NC {$folioNc} | Modalidad: {$modalidad}"
+            . ($montoDif > 0 ? " | Diferencia: $" . number_format($montoDif, 2) . " ({$destinoDif})" : '');
+
+        if ($quiereCredito && ! $clienteReg) {
+            // Cliente sin registro: no se guarda crédito en tienda (asimilable a público en general)
+            $conn->table('creditos_cliente_taller')->insert([
+                'empresa_id' => $empresaId,
+                'cliente_id' => 0,
+                'cliente_nombre' => $clienteNombre !== '' ? $clienteNombre : 'PÚBLICO EN GENERAL (SIN REGISTRO)',
+                'folio_nota_credito' => $folioNc,
+                'folio_devolucion' => $folioDev ?: null,
+                'folio_venta' => $folioVenta ?: null,
+                'modalidad_resolucion' => $modalidad,
+                'monto_original' => 0,
+                'saldo_disponible' => 0,
+                'estado' => 'sin_credito_publico_general',
+                'bitacora_auditoria' => $lineaAuditoria . ' | SIN REGISTRO: no se acumula crédito en tienda; debe resolver con artículo en el acto.',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return [
+                'credito_guardado' => false,
+                'sin_registro' => true,
+                'mensaje' => 'Cliente sin registro previo: no se guarda crédito en tienda (público en general). Resuelva con artículo en el momento; queda respaldo en auditoría.',
+            ];
+        }
+
+        if ($clienteReg) {
+            $saldoAsignar = $quiereCredito ? max(0, $montoCredito) : 0.0;
+            $conn->table('creditos_cliente_taller')->insert([
+                'empresa_id' => $empresaId,
+                'cliente_id' => (int) $clienteReg->id,
+                'cliente_nombre' => (string) $clienteReg->nombre,
+                'folio_nota_credito' => $folioNc,
+                'folio_devolucion' => $folioDev ?: null,
+                'folio_venta' => $folioVenta ?: null,
+                'modalidad_resolucion' => $modalidad,
+                'monto_original' => $saldoAsignar,
+                'saldo_disponible' => $saldoAsignar,
+                'estado' => $saldoAsignar > 0 ? 'disponible' : 'respaldo_auditoria',
+                'bitacora_auditoria' => $lineaAuditoria . ($saldoAsignar > 0
+                    ? ' | Crédito en tienda abonado: $' . number_format($saldoAsignar, 2)
+                    : ' | Respaldo de devolución/cambio auditado.'),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return [
+                'credito_guardado' => $saldoAsignar > 0,
+                'sin_registro' => false,
+                'saldo_abonado' => $saldoAsignar,
+            ];
+        }
+
+        $conn->table('creditos_cliente_taller')->insert([
+            'empresa_id' => $empresaId,
+            'cliente_id' => 0,
+            'cliente_nombre' => $clienteNombre !== '' ? $clienteNombre : 'PÚBLICO EN GENERAL',
+            'folio_nota_credito' => $folioNc,
+            'folio_devolucion' => $folioDev ?: null,
+            'folio_venta' => $folioVenta ?: null,
+            'modalidad_resolucion' => $modalidad,
+            'monto_original' => 0,
+            'saldo_disponible' => 0,
+            'estado' => 'respaldo_auditoria',
+            'bitacora_auditoria' => $lineaAuditoria . ' | Respaldo de devolución/cambio en auditoría.',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return ['credito_guardado' => false, 'sin_registro' => true];
+    }
+
+    /**
+     * Consulta el saldo a favor disponible de un cliente registrado en clientes_taller.
+     */
+    public static function obtenerSaldoCreditoCliente(int $empresaId, string $clienteNombre): array
+    {
+        $nombreLimpio = trim($clienteNombre);
+        if ($nombreLimpio === '' || mb_strtolower($nombreLimpio) === 'cliente mostrador') {
+            return ['saldo_disponible' => 0.0, 'notas' => []];
+        }
+
+        $conn = static::conexion();
+        $schema = Schema::connection('taller_rep_db');
+        if (! $schema->hasTable('creditos_cliente_taller') || ! $schema->hasTable('clientes_taller')) {
+            return ['saldo_disponible' => 0.0, 'notas' => []];
+        }
+
+        $cliente = $conn->table('clientes_taller')
+            ->where('empresa_id', $empresaId)
+            ->where(function ($q) use ($nombreLimpio) {
+                $q->whereRaw('LOWER(TRIM(nombre)) = ?', [mb_strtolower($nombreLimpio)])
+                  ->orWhere('nombre', 'like', '%' . $nombreLimpio . '%');
+            })
+            ->first();
+
+        if (! $cliente) {
+            return ['saldo_disponible' => 0.0, 'notas' => []];
+        }
+
+        $filas = $conn->table('creditos_cliente_taller')
+            ->where('empresa_id', $empresaId)
+            ->where('cliente_id', (int) $cliente->id)
+            ->where('saldo_disponible', '>', 0)
+            ->orderBy('id')
+            ->get();
+
+        $total = round((float) $filas->sum('saldo_disponible'), 2);
+        $notas = $filas->map(fn ($r) => [
+            'id' => (int) $r->id,
+            'folio_nota_credito' => (string) $r->folio_nota_credito,
+            'saldo_disponible' => round((float) $r->saldo_disponible, 2),
+        ])->values()->all();
+
+        return [
+            'cliente_id' => (int) $cliente->id,
+            'cliente_nombre' => (string) $cliente->nombre,
+            'saldo_disponible' => $total,
+            'notas' => $notas,
+        ];
+    }
+
+    /**
+     * Aplica un monto de saldo a favor de un cliente registrado al cobrar en el POS
+     * y deja registro en la bitácora de auditoría.
+     */
+    public static function aplicarSaldoCreditoCliente(int $empresaId, string $clienteNombre, float $montoAplicar, string $folioVenta): float
+    {
+        $montoRestante = round(max(0.0, $montoAplicar), 2);
+        if ($montoRestante <= 0) {
+            return 0.0;
+        }
+
+        $info = static::obtenerSaldoCreditoCliente($empresaId, $clienteNombre);
+        if (empty($info['cliente_id']) || $info['saldo_disponible'] <= 0) {
+            return 0.0;
+        }
+
+        $conn = static::conexion();
+        $aplicadoTotal = 0.0;
+        $ahora = now()->format('Y-m-d H:i');
+
+        $filas = $conn->table('creditos_cliente_taller')
+            ->where('empresa_id', $empresaId)
+            ->where('cliente_id', (int) $info['cliente_id'])
+            ->where('saldo_disponible', '>', 0)
+            ->orderBy('id')
+            ->get();
+
+        foreach ($filas as $f) {
+            if ($montoRestante <= 0) {
+                break;
+            }
+            $disp = round((float) $f->saldo_disponible, 2);
+            $tomar = min($disp, $montoRestante);
+            $nuevoSaldo = round($disp - $tomar, 2);
+            $bit = trim((string) ($f->bitacora_auditoria ?? ''));
+            $bit .= ($bit !== '' ? "\n" : '') . "[{$ahora}] Aplicado $" . number_format($tomar, 2) . " en venta POS {$folioVenta}. Saldo restante: $" . number_format($nuevoSaldo, 2);
+
+            $conn->table('creditos_cliente_taller')
+                ->where('id', (int) $f->id)
+                ->update([
+                    'saldo_disponible' => $nuevoSaldo,
+                    'estado' => $nuevoSaldo > 0 ? 'disponible' : 'aplicado',
+                    'bitacora_auditoria' => $bit,
+                    'updated_at' => now(),
+                ]);
+
+            $aplicadoTotal = round($aplicadoTotal + $tomar, 2);
+            $montoRestante = round($montoRestante - $tomar, 2);
+        }
+
+        return $aplicadoTotal;
+    }
+
+    /**
+     * Muestra el historial de notas de crédito emitidas y la tabla de saldos a favor / créditos en tienda.
+     */
+    public function historialNotasCredito(\Illuminate\Http\Request $request)
+    {
+        $usuario = $request->attributes->get('usuario_taller');
+        if (! $usuario) {
+            $uid = $request->session()->get('taller_computadoras.usuario_id');
+            if ($uid && class_exists(\Giros\ReparacionComputadoras\Models\UsuarioTaller::class)) {
+                $usuario = \Giros\ReparacionComputadoras\Models\UsuarioTaller::query()->find($uid);
+            }
+        }
+        if (! $usuario || empty($usuario->empresa_id)) {
+            return redirect()->route('taller.computadoras.login');
+        }
+
+        $empresaId = (int) $usuario->empresa_id;
+        $conn = static::conexion();
+        $schema = \Illuminate\Support\Facades\Schema::connection('taller_rep_db');
+
+        $empresa = $schema->hasTable('empresas')
+            ? $conn->table('empresas')->where('id', $empresaId)->first()
+            : (object) ['id' => $empresaId, 'nombre' => 'Taller de Cómputo'];
+
+        $notasCredito = $schema->hasTable('notas_credito_taller')
+            ? $conn->table('notas_credito_taller')->where('empresa_id', $empresaId)->orderByDesc('id')->get()
+            : collect();
+
+        $creditosClientes = $schema->hasTable('creditos_cliente_taller')
+            ? $conn->table('creditos_cliente_taller')->where('empresa_id', $empresaId)->orderByDesc('id')->get()
+            : collect();
+
+        $configInternas = [];
+        try {
+            $rutaCfg = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_config.json");
+            if (is_file($rutaCfg)) {
+                $decCfg = json_decode((string) file_get_contents($rutaCfg), true);
+                if (is_array($decCfg)) {
+                    $configInternas = $decCfg;
+                }
+            }
+        } catch (\Throwable) {
+        }
+        try {
+            if (is_file($base = base_path('giros/reparacion_computadoras/controllers/PosTallerController.php'))) {
+                $configInternas = [];
+        try {
+            $rutaCfg = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_config.json");
+            if (is_file($rutaCfg)) {
+                $decCfg = json_decode((string) file_get_contents($rutaCfg), true);
+                if (is_array($decCfg)) {
+                    $configInternas = $decCfg;
+                }
+            }
+        } catch (\Throwable) {
+        }
+            }
+        } catch (\Throwable) {
+        }
+
+        return view('taller_computadoras::notas_credito', [
+            'usuario' => $usuario,
+            'empresa' => $empresa,
+            'notasCredito' => $notasCredito,
+            'creditosClientes' => $creditosClientes,
+            'configInternas' => $configInternas,
+        ]);
+    }
+
+    /**
+     * Consulta pública por RFC para autocompletar datos fiscales existentes
+     * en clientes_taller o facturas_taller.
+     */
+    public function buscarRfcPublico(Request $request)
+    {
+        $rfc = strtoupper(trim((string) $request->query('rfc', '')));
+        if (strlen($rfc) < 12 || strlen($rfc) > 13 || $rfc === 'XAXX010101000' || $rfc === 'XEXX010101000') {
+            return response()->json(['existe' => false]);
+        }
+
+        $conn = static::conexion();
+        $schema = \Illuminate\Support\Facades\Schema::connection($conn->getName());
+
+        if ($schema->hasTable('datos_fiscales_taller')) {
+            $df = $conn->table('datos_fiscales_taller')
+                ->whereRaw('UPPER(TRIM(rfc)) = ?', [$rfc])
+                ->orderByDesc('updated_at')
+                ->first();
+
+            if ($df) {
+                return response()->json([
+                    'existe' => true,
+                    'rfc' => $rfc,
+                    'razon_social' => (string) ($df->razon_social ?? ''),
+                    'codigo_postal' => (string) ($df->codigo_postal ?? ''),
+                    'regimen_fiscal' => (string) ($df->regimen_fiscal ?? '616'),
+                    'uso_cfdi' => (string) ($df->uso_cfdi ?? 'G03'),
+                    'correo' => (string) ($df->correo_facturacion ?? ''),
+                ]);
+            }
+        }
+
+        if ($schema->hasTable('facturas_taller')) {
+            $fac = $conn->table('facturas_taller')
+                ->whereRaw('UPPER(TRIM(rfc)) = ?', [$rfc])
+                ->where('estado', 'emitida')
+                ->orderByDesc('id')
+                ->first();
+
+            if ($fac) {
+                return response()->json([
+                    'existe' => true,
+                    'rfc' => $rfc,
+                    'razon_social' => (string) ($fac->razon_social ?? ''),
+                    'codigo_postal' => (string) ($fac->codigo_postal ?? ''),
+                    'regimen_fiscal' => (string) ($fac->regimen_fiscal ?? '616'),
+                    'uso_cfdi' => (string) ($fac->uso_cfdi ?? 'G03'),
+                    'correo' => (string) ($fac->correo ?? ''),
+                ]);
+            }
+        }
+
+        return response()->json(['existe' => false]);
     }
 }

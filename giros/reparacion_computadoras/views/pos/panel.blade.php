@@ -704,7 +704,41 @@ function recalcularArqueo(grupo) {
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t text-xs" style="border-color: var(--taller-border);">
                         <div>
                             <label class="block mb-1" style="color: var(--taller-muted);">Cliente</label>
-                            <input type="text" name="cliente_nombre" value="{{ old('cliente_nombre', 'Cliente Mostrador') }}" class="taller-input w-full px-2.5 py-1.5">
+                            <input type="text" name="cliente_nombre" id="posClienteNombreInput" oninput="evaluarSaldoFavorClientePos()" onchange="evaluarSaldoFavorClientePos()" value="{{ old('cliente_nombre', 'Cliente Mostrador') }}" class="taller-input w-full px-2.5 py-1.5">
+<div id="posAvisoSaldoFavor" class="hidden mt-1.5 rounded-lg px-2.5 py-2 text-[11px] border border-emerald-500/40 bg-emerald-500/10 text-emerald-200">
+    <div><strong>Saldo a favor / Nota de crédito disponible:</strong> <span id="posSaldoFavorMonto" class="font-mono font-bold">$0.00</span></div>
+    <label class="mt-1 inline-flex items-center gap-1.5 cursor-pointer">
+        <input type="checkbox" name="aplicar_credito_tienda" id="posAplicarCreditoCheck" value="1" onchange="recalcularTotalesPos()">
+        <span>Aplicar saldo a favor de la tienda a este cobro</span>
+    </label>
+</div>
+<script>
+const saldosClientesPosMapa = @json($saldosClientesPos ?? []);
+function obtenerSaldoClientePosActual() {
+    const cli = (document.getElementById('posClienteNombreInput')?.value || '').trim().toLowerCase();
+    if (!cli || cli === 'cliente mostrador') return 0;
+    if (saldosClientesPosMapa[cli]) return parseFloat(saldosClientesPosMapa[cli]) || 0;
+    for (const [k, v] of Object.entries(saldosClientesPosMapa)) {
+        if (k.includes(cli) || cli.includes(k)) return parseFloat(v) || 0;
+    }
+    return 0;
+}
+function evaluarSaldoFavorClientePos() {
+    const saldo = obtenerSaldoClientePosActual();
+    const box = document.getElementById('posAvisoSaldoFavor');
+    const lbl = document.getElementById('posSaldoFavorMonto');
+    const chk = document.getElementById('posAplicarCreditoCheck');
+    if (!box || !lbl) return;
+    if (saldo > 0) {
+        lbl.textContent = '$' + saldo.toFixed(2);
+        box.classList.remove('hidden');
+    } else {
+        box.classList.add('hidden');
+        if (chk) chk.checked = false;
+    }
+}
+document.addEventListener('DOMContentLoaded', evaluarSaldoFavorClientePos);
+</script>
                         </div>
                         <div>
                             <label class="block mb-1" style="color: var(--taller-muted);">Teléfono (opcional)</label>

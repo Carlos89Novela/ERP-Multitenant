@@ -417,6 +417,8 @@ class InventarioTallerController
             $seccion = 'traspasos';
         } elseif ($request->routeIs('taller.computadoras.inventario.movimientos')) {
             $seccion = 'movimientos';
+        } elseif ($request->routeIs('taller.computadoras.inventario.existencias')) {
+            $seccion = 'existencias';
         }
 
         $categorias = CategoriaRefaccionTaller::query()->orderBy('nombre')->get();
