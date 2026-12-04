@@ -37,11 +37,185 @@
         * { scrollbar-width: thin; scrollbar-color: var(--taller-border) var(--taller-bg); }
         html, main, section, .taller-card, .taller-input { scroll-behavior: smooth; }
     </style>
+@php
+    $bgTemaHex = ltrim((string) ($configInternas['color_fondo'] ?? '#09090b'), '#');
+    $esTemaClaroDyn = false;
+    if (preg_match('/^[0-9a-fA-F]{6}$/', $bgTemaHex)) {
+        $rT = hexdec(substr($bgTemaHex, 0, 2));
+        $gT = hexdec(substr($bgTemaHex, 2, 2));
+        $bT = hexdec(substr($bgTemaHex, 4, 2));
+        $esTemaClaroDyn = ((0.299 * $rT + 0.587 * $gT + 0.114 * $bT) > 150);
+    }
+@endphp
+<style id="taller-tema-dinamico-presets">
+    :root {
+        --taller-font: {{ $configInternas['fuente_familia'] ?? 'Inter, system-ui, -apple-system, sans-serif' }};
+        --taller-primary: {{ $configInternas['color_primario'] ?? '#6366f1' }};
+        --taller-accent: {{ $configInternas['color_acento'] ?? '#10b981' }};
+        --taller-bg: {{ $configInternas['color_fondo'] ?? '#09090b' }};
+        --taller-card: {{ $configInternas['color_tarjeta'] ?? '#111115' }};
+        @if($esTemaClaroDyn)
+        --taller-surface: #e2e8f0;
+        --taller-text: #0f172a;
+        --taller-muted: #475569;
+        --taller-border: #cbd5e1;
+        @else
+        --taller-surface: rgba(255, 255, 255, 0.05);
+        --taller-text: #f4f4f5;
+        --taller-muted: #a1a1aa;
+        --taller-border: rgba(255, 255, 255, 0.12);
+        @endif
+    }
+    html, body {
+        font-family: var(--taller-font);
+        background-color: var(--taller-bg) !important;
+        color: var(--taller-text) !important;
+        color-scheme: {{ $esTemaClaroDyn ? 'light' : 'dark' }};
+    }
+    aside {
+        background-color: var(--taller-card) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-card {
+        background-color: var(--taller-card) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-surface {
+        background-color: var(--taller-surface) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-input, input, select, textarea {
+        background-color: var(--taller-surface);
+        border-color: var(--taller-border);
+        color: var(--taller-text);
+    }
+    @if($esTemaClaroDyn)
+    aside a:not(.bg-indigo-600):not(.taller-sublink-activo),
+    aside summary,
+    aside button,
+    aside h2,
+    aside p,
+    main a:not([style*="var(--taller-primary)"]):not(.bg-indigo-600):not(.bg-emerald-600),
+    main h1, main h2, main h3, main h4, main label, main td, main th, main span, main p, main div {
+        color: #0f172a;
+    }
+    main .text-zinc-400,
+    main .text-zinc-500,
+    main .text-slate-400,
+    main .text-gray-400 {
+        color: #475569 !important;
+    }
+    main .text-white:not([style*="var(--taller-primary)"]):not(.bg-indigo-600):not(.bg-emerald-600),
+    main .text-zinc-100,
+    main .text-zinc-200,
+    main .text-zinc-300 {
+        color: #0f172a !important;
+    }
+    main .bg-amber-500\/10,
+    main .bg-amber-500\/15,
+    main .bg-amber-500\/20 {
+        background-color: #fef3c7 !important;
+        border-color: #f59e0b !important;
+    }
+    main .text-amber-200,
+    main .text-amber-300,
+    main .text-amber-400,
+    main .text-yellow-300 {
+        color: #92400e !important;
+    }
+    main .bg-emerald-500\/10,
+    main .bg-emerald-500\/15,
+    main .bg-emerald-500\/20 {
+        background-color: #d1fae5 !important;
+        border-color: #10b981 !important;
+    }
+    main .text-emerald-200,
+    main .text-emerald-300,
+    main .text-emerald-400,
+    main .text-green-300 {
+        color: #065f46 !important;
+    }
+    main .bg-sky-500\/10,
+    main .bg-sky-500\/15,
+    main .bg-sky-500\/20 {
+        background-color: #e0f2fe !important;
+        border-color: #0284c7 !important;
+    }
+    main .text-sky-200,
+    main .text-sky-300,
+    main .text-sky-400 {
+        color: #075985 !important;
+    }
+    main .bg-fuchsia-500\/10,
+    main .bg-fuchsia-500\/20 {
+        background-color: #fae8ff !important;
+        border-color: #d946ef !important;
+    }
+    main .text-fuchsia-200,
+    main .text-fuchsia-300 {
+        color: #701a75 !important;
+    }
+    main .bg-rose-500\/10,
+    main .bg-rose-500\/20 {
+        background-color: #ffe4e6 !important;
+        border-color: #f43f5e !important;
+    }
+    main .text-rose-200,
+    main .text-rose-300 {
+        color: #9f1239 !important;
+    }
+    @endif
+</style>
+<script>
+    document.documentElement.classList.toggle('tema-claro-taller', {{ $esTemaClaroDyn ? 'true' : 'false' }});
+</script>
 </head>
 <body class="min-h-screen md:h-screen md:overflow-hidden flex flex-col md:flex-row antialiased">
     @include('taller_computadoras::partials.sidebar_taller')
 
     <main class="flex-1 md:h-screen md:overflow-y-auto p-6 md:p-8 space-y-6">
+        @php
+            $rolNotifDash = str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($usuario->rol_empresa ?? ''))));
+            $esGerenciaNotifDash = in_array($rolNotifDash, ['propietario', 'gerente', 'subgerente', 'sub_gerente'], true);
+            $turnosSinConteoDash = $esGerenciaNotifDash
+                ? \Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController::turnosPendientesConteo((int) ($usuario->empresa_id ?? 1))
+                : collect();
+        @endphp
+        @if($esGerenciaNotifDash && $turnosSinConteoDash->isNotEmpty())
+            <section class="p-4 rounded-xl border border-amber-500/50 bg-amber-950/30 text-amber-100 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <p class="text-xs font-bold uppercase tracking-wider text-amber-300">Notificación de Control de Caja — Corte Automático sin Conteo</p>
+                        <p class="text-xs mt-1">
+                            Se cerró automáticamente el turno sin corte a tiempo y quedó <strong>sin conteo de dinero</strong>. Debe realizarse el conteo antes de poder abrir el siguiente turno.
+                        </p>
+                    </div>
+                </div>
+                <div class="space-y-2">
+                    @foreach($turnosSinConteoDash as $tPend)
+                        <form method="POST" action="{{ route('taller.computadoras.pos.turnos.conteo', ['turnoId' => $tPend->id]) }}" class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-black/30 border border-amber-500/30 text-xs">
+                            @csrf
+                            <div>
+                                <span class="font-mono font-bold text-amber-300">{{ $tPend->folio_turno }}</span>
+                                <span class="mx-1">·</span>
+                                <span>{{ $tPend->nombre_turno }}</span>
+                                <span class="mx-1">·</span>
+                                <span>Esperado: <strong>${{ number_format((float) ($tPend->efectivo_esperado_cierre ?? 0), 2) }}</strong></span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <input type="number" step="0.01" min="0" name="efectivo_contado" required placeholder="Efectivo contado ($)" class="taller-input px-2.5 py-1.5 w-40 font-mono">
+                                <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold text-black bg-amber-400 hover:bg-amber-300 transition">
+                                    Registrar conteo
+                                </button>
+                            </div>
+                        </form>
+                    @endforeach
+                </div>
+            </section>
+        @endif
         <header class="flex flex-wrap items-center justify-between gap-4">
             <div>
                 <h1 class="text-2xl font-bold">{{ $configInternas['titulo_panel'] ?? 'Panel de Control — Reparación de Computadoras' }}</h1>
@@ -76,65 +250,62 @@
         @endif
 
         {{-- Filtro de sucursal (solo propietario) y periodo --}}
-        <form method="GET" action="{{ route('taller.computadoras.dashboard') }}" class="taller-card p-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end text-xs">
-                @if (! empty($esPropietario))
-                    <div>
-                        <label class="block mb-1" style="color: var(--taller-muted);">Sucursal</label>
-                        <select name="sucursal_id" class="w-full px-3 py-2 taller-input">
-                            <option value="">Todas las sucursales</option>
-                            @foreach (($sucursales ?? []) as $s)
-                                <option value="{{ $s->id }}" {{ ($filtroSucursal ?? '') === (string) $s->id ? 'selected' : '' }}>
-                                    #{{ $s->id }} — {{ $s->nombre }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-                @else
-                    <input type="hidden" name="sucursal_id" value="{{ $sucursalFijaId ?? '' }}">
-                @endif
-                <div>
-                    <label class="block mb-1" style="color: var(--taller-muted);">Año</label>
-                    <select name="anio" class="w-full px-3 py-2 taller-input font-mono">
-                        @for ($y = $filtrosPeriodo['anio_actual']; $y >= $filtrosPeriodo['anio_actual'] - 4; $y--)
-                            <option value="{{ $y }}" {{ (int) $filtrosPeriodo['anio'] === $y ? 'selected' : '' }}>{{ $y }}</option>
-                        @endfor
-                    </select>
-                </div>
-                <div>
-                    <label class="block mb-1" style="color: var(--taller-muted);">Mes</label>
-                    <select name="mes" class="w-full px-3 py-2 taller-input">
-                        <option value="">Todo el año</option>
-                        @foreach ([1=>'Enero',2=>'Febrero',3=>'Marzo',4=>'Abril',5=>'Mayo',6=>'Junio',7=>'Julio',8=>'Agosto',9=>'Septiembre',10=>'Octubre',11=>'Noviembre',12=>'Diciembre'] as $mNum => $mNom)
-                            <option value="{{ $mNum }}" {{ (string) $filtrosPeriodo['mes'] === (string) $mNum ? 'selected' : '' }}>{{ $mNom }}</option>
-                        @endforeach
-                    </select>
-                </div>
-                <div>
-                    <label class="block mb-1" style="color: var(--taller-muted);">Día específico</label>
-                    <input type="date" name="dia" value="{{ $filtrosPeriodo['dia'] }}" class="w-full px-3 py-2 taller-input font-mono">
-                </div>
-                <div>
-                    <label class="block mb-1" style="color: var(--taller-muted);">Rango desde</label>
-                    <input type="date" name="fecha_inicio" value="{{ $filtrosPeriodo['fecha_inicio'] }}" class="w-full px-3 py-2 taller-input font-mono">
-                </div>
-                <div>
-                    <label class="block mb-1" style="color: var(--taller-muted);">Rango hasta</label>
-                    <input type="date" name="fecha_fin" value="{{ $filtrosPeriodo['fecha_fin'] }}" class="w-full px-3 py-2 taller-input font-mono">
-                </div>
-                <div class="flex items-center gap-2">
-                    <button type="submit" class="px-3.5 py-2 rounded-lg font-semibold" style="background-color: var(--taller-primary); color: #fff;">
-                        Aplicar
-                    </button>
-                    <a href="{{ route('taller.computadoras.dashboard') }}" class="px-3 py-2 rounded-lg taller-surface">
-                        Año curso
-                    </a>
-                </div>
-            </div>
-        </form>
+        
 
-        {{-- Gráficas operativas: Servicios, Productos, Técnicos y Tiempos de solución --}}
-        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        @php
+    $rolLimpioDash = str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($usuario->rol_empresa ?? ''))));
+    $puedeVerGraficasDash = in_array($rolLimpioDash, ['propietario', 'gerente', 'subgerente', 'sub_gerente', 'admin', 'administrador'], true);
+@endphp
+        {{-- Pestañas de navegación interna del Dashboard: Gráficos y Órdenes --}}
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+            @if($puedeVerGraficasDash)
+                <button type="button" id="btnTabDashGraficos" onclick="cambiarTabDashboard('graficos')" class="px-4 py-2 rounded-lg font-semibold text-white transition" style="background-color: var(--taller-primary);">
+                    Gráficos y Métricas
+                </button>
+            @endif
+            @if(($configInternas['mostrar_ultimas_ordenes'] ?? true))
+                <button type="button" id="btnTabDashOrdenes" onclick="cambiarTabDashboard('ordenes')" class="px-4 py-2 rounded-lg font-semibold transition taller-surface border" style="border-color: var(--taller-border);">
+                    Órdenes ({{ $ultimasOrdenes->count() }})
+                </button>
+            @endif
+        </div>
+
+        @if($puedeVerGraficasDash)
+        {{-- Pestaña 1: Gráficas operativas (Servicios, Productos, Técnicos, Tiempos y Garantías/Devoluciones) --}}
+        <section id="panelTabDashGraficos" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="taller-card p-4 lg:col-span-2">
+                <form method="GET" action="{{ route('taller.computadoras.dashboard') }}" class="flex flex-wrap items-end gap-3">
+                    @if($esPropietario)
+                        <div>
+                            <label class="block text-xs mb-1" style="color: var(--taller-muted);">Sucursal</label>
+                            <select name="sucursal_id" class="rounded-lg border px-3 py-1.5 text-xs taller-surface" style="border-color: var(--taller-border);">
+                                <option value="">Todas las sucursales</option>
+                                @foreach($sucursales as $suc)
+                                    <option value="{{ $suc->id }}" @selected((string) ($filtroSucursal ?? '') === (string) $suc->id)>
+                                        {{ $suc->nombre ?? ('Sucursal #' . $suc->id) }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+                    <div>
+                        <label class="block text-xs mb-1" style="color: var(--taller-muted);">Rango desde</label>
+                        <input type="date" name="fecha_inicio" value="{{ $filtrosPeriodo['fecha_inicio'] ?? '' }}" class="rounded-lg border px-3 py-1.5 text-xs taller-surface" style="border-color: var(--taller-border);">
+                    </div>
+                    <div>
+                        <label class="block text-xs mb-1" style="color: var(--taller-muted);">Rango hasta</label>
+                        <input type="date" name="fecha_fin" value="{{ $filtrosPeriodo['fecha_fin'] ?? '' }}" class="rounded-lg border px-3 py-1.5 text-xs taller-surface" style="border-color: var(--taller-border);">
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="submit" class="px-4 py-1.5 rounded-lg text-xs font-semibold text-white transition hover:opacity-90" style="background-color: var(--taller-primary);">
+                            Aplicar
+                        </button>
+                        <a href="{{ route('taller.computadoras.dashboard') }}" class="px-3 py-1.5 rounded-lg text-xs font-medium taller-surface border hover:opacity-90" style="border-color: var(--taller-border);">
+                            Limpiar
+                        </a>
+                    </div>
+                </form>
+            </div>
             <div class="taller-card p-5 space-y-3">
                 <div class="flex items-center justify-between">
                     <h2 class="text-sm font-bold">Servicios más y menos solicitados</h2>
@@ -210,10 +381,65 @@
                     <canvas id="chartTiempos"></canvas>
                 </div>
             </div>
-        </section>
 
+            <div class="taller-card p-5 space-y-3 lg:col-span-2">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold">Garantías y devoluciones en el periodo</h2>
+                    <span class="text-[11px] font-mono" style="color: var(--taller-accent);">Total: {{ $analitica['total_garantias_devoluciones'] ?? 0 }}</span>
+                </div>
+                <div class="h-56">
+                    <canvas id="chartGarantiasDevoluciones"></canvas>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs pt-1 border-t" style="border-color: var(--taller-border);">
+                    @foreach (($analitica['garantias_devoluciones'] ?? []) as $gdLabel => $gdVal)
+                        <div class="flex items-center justify-between px-2 py-1 rounded taller-surface">
+                            <span style="color: var(--taller-muted);">{{ $gdLabel }}</span>
+                            <span class="font-mono font-bold">{{ $gdVal }}</span>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        </section>
+        @endif
+
+        {{-- Pestaña 2: Órdenes de servicio --}}
         @if(($configInternas['mostrar_ultimas_ordenes'] ?? true))
-            <section class="taller-card p-5 space-y-4">
+            <section id="panelTabDashOrdenes" class="space-y-4 hidden">
+                <div class="taller-card p-4">
+                    <form method="GET" action="{{ route('taller.computadoras.dashboard') }}" class="flex flex-wrap items-end gap-3">
+                        <input type="hidden" name="tab" value="ordenes">
+                        @if($esPropietario)
+                            <div>
+                                <label class="block text-xs mb-1" style="color: var(--taller-muted);">Sucursal</label>
+                                <select name="sucursal_id" class="rounded-lg border px-3 py-1.5 text-xs taller-surface" style="border-color: var(--taller-border);">
+                                    <option value="">Todas las sucursales</option>
+                                    @foreach($sucursales as $suc)
+                                        <option value="{{ $suc->id }}" @selected((string) ($filtroSucursal ?? '') === (string) $suc->id)>
+                                            {{ $suc->nombre ?? ('Sucursal #' . $suc->id) }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        @endif
+                        <div>
+                            <label class="block text-xs mb-1" style="color: var(--taller-muted);">Rango desde</label>
+                            <input type="date" name="fecha_inicio" value="{{ $filtrosPeriodo['fecha_inicio'] ?? '' }}" class="rounded-lg border px-3 py-1.5 text-xs taller-surface" style="border-color: var(--taller-border);">
+                        </div>
+                        <div>
+                            <label class="block text-xs mb-1" style="color: var(--taller-muted);">Rango hasta</label>
+                            <input type="date" name="fecha_fin" value="{{ $filtrosPeriodo['fecha_fin'] ?? '' }}" class="rounded-lg border px-3 py-1.5 text-xs taller-surface" style="border-color: var(--taller-border);">
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button type="submit" class="px-4 py-1.5 rounded-lg text-xs font-semibold text-white transition hover:opacity-90" style="background-color: var(--taller-primary);">
+                                Aplicar
+                            </button>
+                            <a href="{{ route('taller.computadoras.dashboard', ['tab' => 'ordenes']) }}" class="px-3 py-1.5 rounded-lg text-xs font-medium taller-surface border hover:opacity-90" style="border-color: var(--taller-border);">
+                                Limpiar
+                            </a>
+                        </div>
+                    </form>
+                </div>
+                <div class="taller-card p-5 space-y-4">
                 <h2 class="text-base font-semibold">Últimas órdenes de servicio</h2>
                 @if($ultimasOrdenes->isEmpty())
                     <p class="text-xs" style="color: var(--taller-muted);">
@@ -257,24 +483,86 @@
                         </table>
                     </div>
                 @endif
+                </div>
             </section>
         @endif
     </main>
 
     <script>
+    function cambiarTabDashboard(tab) {
+        const panelGraf = document.getElementById('panelTabDashGraficos');
+        const panelOrd = document.getElementById('panelTabDashOrdenes');
+        const btnGraf = document.getElementById('btnTabDashGraficos');
+        const btnOrd = document.getElementById('btnTabDashOrdenes');
+        const rootStyle = getComputedStyle(document.documentElement);
+        const primary = (rootStyle.getPropertyValue('--taller-primary') || '#6366f1').trim();
+
+        const esOrdenes = tab === 'ordenes' && panelOrd;
+        if (panelGraf) panelGraf.classList.toggle('hidden', Boolean(esOrdenes));
+        if (panelOrd) panelOrd.classList.toggle('hidden', !esOrdenes);
+
+        if (btnGraf) {
+            btnGraf.style.backgroundColor = !esOrdenes ? primary : '';
+            btnGraf.classList.toggle('text-white', !esOrdenes);
+            btnGraf.classList.toggle('taller-surface', Boolean(esOrdenes));
+        }
+        if (btnOrd) {
+            btnOrd.style.backgroundColor = esOrdenes ? primary : '';
+            btnOrd.classList.toggle('text-white', Boolean(esOrdenes));
+            btnOrd.classList.toggle('taller-surface', !esOrdenes);
+        }
+    }
+
     (function () {
+        const puedeVerGraficas = @json($puedeVerGraficasDash);
+            const paramsTab = new URLSearchParams(window.location.search);
+            if (!puedeVerGraficas && typeof cambiarTabDashboard === 'function') {
+                cambiarTabDashboard('ordenes');
+            }
+        if (paramsTab.get('tab') === 'ordenes' && typeof cambiarTabDashboard === 'function') {
+            cambiarTabDashboard('ordenes');
+        }
+
         if (typeof Chart === 'undefined') return;
+
         const rootStyle = getComputedStyle(document.documentElement);
         const primaryColor = (rootStyle.getPropertyValue('--taller-primary') || '#6366f1').trim();
         const accentColor = (rootStyle.getPropertyValue('--taller-accent') || '#10b981').trim();
         const mutedColor = '#a1a1aa';
         const gridColor = 'rgba(161, 161, 170, 0.14)';
 
+        const paletaBase = [
+            primaryColor,
+            accentColor,
+            '#f59e0b',
+            '#38bdf8',
+            '#ec4899',
+            '#a855f7',
+            '#14b8a6',
+            '#fb7185',
+            '#eab308',
+            '#60a5fa'
+        ];
+
+        function paletaDinamica(cantidad) {
+            const total = Math.max(1, Number(cantidad) || 1);
+            const colores = [];
+            for (let i = 0; i < total; i++) {
+                if (i < paletaBase.length) {
+                    colores.push(paletaBase[i]);
+                } else {
+                    const hue = (i * 137.508) % 360;
+                    colores.push('hsl(' + Math.round(hue) + ', 72%, 56%)');
+                }
+            }
+            return colores;
+        }
+
         const baseOpts = {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: { labels: { color: '#e4e4e7', boxWidth: 12, font: { size: 11 } } }
+                legend: { display: false }
             },
             scales: {
                 x: { ticks: { color: mutedColor, font: { size: 10 } }, grid: { color: gridColor } },
@@ -282,72 +570,46 @@
             }
         };
 
-        const srvMas = @json($analitica['servicios_mas']);
-        const srvMenos = @json($analitica['servicios_menos']);
-        const srvLabels = Array.from(new Set([...Object.keys(srvMas), ...Object.keys(srvMenos)]));
-        new Chart(document.getElementById('chartServicios'), {
-            type: 'bar',
-            data: {
-                labels: srvLabels.length ? srvLabels : ['Sin datos'],
-                datasets: [{
-                    label: 'Solicitudes',
-                    data: srvLabels.length ? srvLabels.map(k => (srvMas[k] ?? srvMenos[k] ?? 0)) : [0],
-                    backgroundColor: primaryColor,
-                    borderRadius: 6
-                }]
-            },
-            options: baseOpts
-        });
+        function crearGraficaBarras(canvasId, mapaDatos, etiquetaFallback, labelSerie) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+            const keys = Object.keys(mapaDatos || {});
+            const labels = keys.length ? keys : [etiquetaFallback];
+            const valores = keys.length ? keys.map(k => Number(mapaDatos[k] ?? 0)) : [0];
 
-        const prodMas = @json($analitica['productos_mas']);
-        const prodMenos = @json($analitica['productos_menos']);
-        const prodLabels = Array.from(new Set([...Object.keys(prodMas), ...Object.keys(prodMenos)]));
-        new Chart(document.getElementById('chartProductos'), {
-            type: 'bar',
-            data: {
-                labels: prodLabels.length ? prodLabels : ['Sin ventas'],
-                datasets: [{
-                    label: 'Unidades',
-                    data: prodLabels.length ? prodLabels.map(k => (prodMas[k] ?? prodMenos[k] ?? 0)) : [0],
-                    backgroundColor: accentColor,
-                    borderRadius: 6
-                }]
-            },
-            options: baseOpts
-        });
+            new Chart(canvas, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: labelSerie,
+                        data: valores,
+                        backgroundColor: paletaDinamica(labels.length),
+                        borderRadius: 6
+                    }]
+                },
+                options: baseOpts
+            });
+        }
 
-        const tecMap = @json($analitica['tecnicos_conteo']);
-        const tecLabels = Object.keys(tecMap);
-        new Chart(document.getElementById('chartTecnicos'), {
-            type: 'bar',
-            data: {
-                labels: tecLabels.length ? tecLabels : ['Sin asignar'],
-                datasets: [{
-                    label: 'Servicios asignados',
-                    data: tecLabels.length ? Object.values(tecMap) : [0],
-                    backgroundColor: accentColor,
-                    borderRadius: 6
-                }]
-            },
-            options: baseOpts
-        });
+        const srvMas = @json($analitica['servicios_mas'] ?? []);
+        const srvMenos = @json($analitica['servicios_menos'] ?? []);
+        const srvMapa = {};
+        Object.keys(srvMas).forEach(k => { srvMapa[k] = srvMas[k]; });
+        Object.keys(srvMenos).forEach(k => { if (!(k in srvMapa)) srvMapa[k] = srvMenos[k]; });
+        crearGraficaBarras('chartServicios', srvMapa, 'Sin datos', 'Solicitudes');
 
-        const tiemposMap = @json($analitica['promedios_por_servicio']);
-        const tmpLabels = Object.keys(tiemposMap);
-        new Chart(document.getElementById('chartTiempos'), {
-            type: 'bar',
-            data: {
-                labels: tmpLabels.length ? tmpLabels : ['Sin entregas con fecha'],
-                datasets: [{
-                    label: 'Promedio horas solución',
-                    data: tmpLabels.length ? Object.values(tiemposMap) : [0],
-                    backgroundColor: primaryColor,
-                    borderRadius: 6
-                }]
-            },
-            options: baseOpts
-        });
+        const prodMas = @json($analitica['productos_mas'] ?? []);
+        const prodMenos = @json($analitica['productos_menos'] ?? []);
+        const prodMapa = {};
+        Object.keys(prodMas).forEach(k => { prodMapa[k] = prodMas[k]; });
+        Object.keys(prodMenos).forEach(k => { if (!(k in prodMapa)) prodMapa[k] = prodMenos[k]; });
+        crearGraficaBarras('chartProductos', prodMapa, 'Sin ventas', 'Unidades');
+
+        crearGraficaBarras('chartTecnicos', @json($analitica['tecnicos_conteo'] ?? []), 'Sin asignar', 'Servicios asignados');
+        crearGraficaBarras('chartTiempos', @json($analitica['promedios_por_servicio'] ?? []), 'Sin entregas con fecha', 'Promedio horas solución');
+        crearGraficaBarras('chartGarantiasDevoluciones', @json($analitica['garantias_devoluciones'] ?? []), 'Garantías de servicio', 'Registros en periodo');
     })();
-    </script>
+</script>
 </body>
 </html>

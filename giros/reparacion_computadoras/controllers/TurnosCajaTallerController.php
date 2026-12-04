@@ -60,6 +60,7 @@ class TurnosCajaTallerController extends Controller
 
     public static function turnoAbiertoParaAlmacen(?int $almacenId, int $empresaId = 1): ?object
     {
+        self::cerrarTurnosVencidosEnAutomatico($empresaId, $almacenId);
         $db = self::dbTaller();
         $schema = Schema::connection('taller_rep_runtime');
         if (! $schema->hasTable('turnos_caja_taller')) {
@@ -80,6 +81,14 @@ class TurnosCajaTallerController extends Controller
         $user = Auth::user();
         $empresaId = (int) ($user->empresa_id ?? 1);
         $almacenId = $request->filled('almacen_id') ? (int) $request->input('almacen_id') : null;
+
+        $pendientesConteo = self::turnosPendientesConteo($empresaId, $almacenId);
+        if ($pendientesConteo->isNotEmpty()) {
+            $primeroPend = $pendientesConteo->first();
+            return redirect()
+                ->route('taller.computadoras.pos', ['almacen_id' => $almacenId])
+                ->with('error', 'No se puede abrir el siguiente turno: el turno ' . $primeroPend->folio_turno . ' se cerró automáticamente sin conteo de dinero y requiere realizar el conteo primero.');
+        }
 
         $existente = self::turnoAbiertoParaAlmacen($almacenId, $empresaId);
         if ($existente) {
@@ -427,5 +436,154 @@ class TurnosCajaTallerController extends Controller
         return redirect()
             ->route('taller.computadoras.pos', ['almacen_id' => $almacenId])
             ->with('success', "Ticket {$venta->folio} asignado al turno {$turno->folio_turno} ({$turno->nombre_turno}).");
+    }
+    public static function cerrarTurnosVencidosEnAutomatico(int $empresaId = 1, ?int $almacenId = null): void
+    {
+        $db = self::dbTaller();
+        $schema = Schema::connection('taller_rep_runtime');
+        if (! $schema->hasTable('turnos_caja_taller') || ! $schema->hasTable('cortes_caja_taller')) {
+            return;
+        }
+
+        $q = $db->table('turnos_caja_taller')
+            ->where('empresa_id', $empresaId)
+            ->where('estado', 'abierto');
+        if ($almacenId) {
+            $q->where('almacen_id', $almacenId);
+        }
+
+        $abiertos = $q->orderBy('id')->get();
+        $hoy = now()->toDateString();
+
+        foreach ($abiertos as $turno) {
+            $abiertoAt = $turno->abierto_at ? \Illuminate\Support\Carbon::parse($turno->abierto_at) : null;
+            $esVencido = $abiertoAt
+                ? ($abiertoAt->toDateString() < $hoy || $abiertoAt->diffInHours(now()) >= 16)
+                : false;
+
+            if (! $esVencido) {
+                continue;
+            }
+
+            $resumen = self::calcularResumenTurno($turno);
+            $ahora = now();
+            $folioCorte = 'CZA-' . $ahora->format('Ymd-His') . '-' . strtoupper(Str::random(4));
+            $obsAuto = '[CORTE AUTOMÁTICO - PENDIENTE DE CONTEO DE DINERO] Turno cerrado automáticamente por no realizar corte a tiempo.';
+
+            $db->table('cortes_caja_taller')->insert([
+                'empresa_id' => (int) $turno->empresa_id,
+                'sucursal_id' => $turno->sucursal_id,
+                'almacen_id' => $turno->almacen_id,
+                'turno_caja_id' => $turno->id,
+                'usuario_id' => $turno->usuario_apertura_id ?? null,
+                'usuario_nombre' => 'Sistema (Corte Automático)',
+                'tipo_corte' => 'Z',
+                'folio_corte' => $folioCorte,
+                'emitido_at' => $ahora,
+                'fondo_inicial' => $resumen['fondo_inicial'],
+                'ventas_efectivo' => $resumen['ventas_efectivo'],
+                'ventas_tarjeta' => $resumen['ventas_tarjeta'],
+                'ventas_transferencia' => $resumen['ventas_transferencia'],
+                'ventas_otros' => $resumen['ventas_otros'],
+                'total_bruto' => $resumen['total_bruto'],
+                'total_descuentos_promociones' => $resumen['total_descuentos_promociones'],
+                'total_neto_vendido' => $resumen['total_neto_vendido'],
+                'total_ventas_count' => $resumen['ventas_count'],
+                'ventas_con_descuento_count' => $resumen['ventas_con_descuento_count'],
+                'desglose_categorias_json' => json_encode([
+                    'servicios' => $resumen['servicios'],
+                    'accesorios' => $resumen['accesorios'],
+                ], JSON_UNESCAPED_UNICODE),
+                'efectivo_esperado' => $resumen['efectivo_esperado'],
+                'efectivo_contado' => 0.00,
+                'diferencia' => round(0.00 - $resumen['efectivo_esperado'], 2),
+                'denominaciones_json' => json_encode([], JSON_UNESCAPED_UNICODE),
+                'observaciones' => $obsAuto,
+                'created_at' => $ahora,
+                'updated_at' => $ahora,
+            ]);
+
+            $db->table('turnos_caja_taller')
+                ->where('id', $turno->id)
+                ->update([
+                    'estado' => 'cerrado_sin_conteo',
+                    'cerrado_at' => $ahora,
+                    'usuario_cierre_nombre' => 'Sistema (Automático sin conteo)',
+                    'efectivo_esperado_cierre' => $resumen['efectivo_esperado'],
+                    'efectivo_contado_cierre' => null,
+                    'diferencia_cierre' => null,
+                    'observaciones_cierre' => $obsAuto,
+                    'updated_at' => $ahora,
+                ]);
+        }
+    }
+
+    public static function turnosPendientesConteo(int $empresaId = 1, ?int $almacenId = null)
+    {
+        self::cerrarTurnosVencidosEnAutomatico($empresaId, $almacenId);
+        $db = self::dbTaller();
+        $schema = Schema::connection('taller_rep_runtime');
+        if (! $schema->hasTable('turnos_caja_taller')) {
+            return collect();
+        }
+
+        $q = $db->table('turnos_caja_taller')
+            ->where('empresa_id', $empresaId)
+            ->where('estado', 'cerrado_sin_conteo');
+        if ($almacenId) {
+            $q->where('almacen_id', $almacenId);
+        }
+
+        return $q->orderByDesc('id')->get();
+    }
+
+    public function completarConteoTurno(Request $request, int $turnoId)
+    {
+        $db = self::dbTaller();
+        $user = Auth::user();
+        $turno = $db->table('turnos_caja_taller')->where('id', $turnoId)->first();
+        abort_if(! $turno, 404, 'Turno no encontrado.');
+
+        $arqueo = self::parsearDenominaciones((array) $request->input('denominaciones', []));
+        $conteoManual = $request->input('efectivo_contado');
+        $efectivoContado = $arqueo['total'] > 0
+            ? $arqueo['total']
+            : max(0, round((float) ($conteoManual ?? 0), 2));
+
+        $esperado = (float) ($turno->efectivo_esperado_cierre ?? 0);
+        $diferencia = round($efectivoContado - $esperado, 2);
+        $ahora = now();
+
+        $db->table('turnos_caja_taller')
+            ->where('id', $turno->id)
+            ->update([
+                'estado' => 'cerrado',
+                'usuario_cierre_id' => $user->id ?? null,
+                'usuario_cierre_nombre' => $user->name ?? 'Gerencia / Auditoría',
+                'efectivo_contado_cierre' => $efectivoContado,
+                'diferencia_cierre' => $diferencia,
+                'cierre_denominaciones_json' => json_encode($arqueo['detalle'], JSON_UNESCAPED_UNICODE),
+                'observaciones_cierre' => 'Conteo de dinero completado por ' . ($user->name ?? 'usuario autorizado') . '. ' . trim((string) $request->input('observaciones', '')),
+                'updated_at' => $ahora,
+            ]);
+
+        $corteAuto = $db->table('cortes_caja_taller')
+            ->where('turno_caja_id', $turno->id)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($corteAuto) {
+            $db->table('cortes_caja_taller')
+                ->where('id', $corteAuto->id)
+                ->update([
+                    'efectivo_contado' => $efectivoContado,
+                    'diferencia' => $diferencia,
+                    'denominaciones_json' => json_encode($arqueo['detalle'], JSON_UNESCAPED_UNICODE),
+                    'observaciones' => str_replace('[CORTE AUTOMÁTICO - PENDIENTE DE CONTEO DE DINERO]', '[CONTEO REGISTRADO]', (string) ($corteAuto->observaciones ?? '')),
+                    'updated_at' => $ahora,
+                ]);
+        }
+
+        return back()->with('success', "Conteo de dinero registrado para el turno {$turno->folio_turno} ($" . number_format($efectivoContado, 2) . "). Ya puede abrirse el siguiente turno.");
     }
 }

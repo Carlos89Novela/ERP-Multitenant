@@ -58,7 +58,7 @@ class CorreosSucursalTallerController
             ->first();
 
         require_once __DIR__ . '/AutogestionTallerController.php';
-        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito($empresaId, 'internas');
+        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbitoUsuario($empresaId, 'internas', isset($usuario->id) ? (int) $usuario->id : null);
 
         // Cargar sucursales indexadas por ID y usuarios no propietarios de la empresa
         $sucursales = SucursalTaller::query()->orderByDesc('es_matriz')->orderBy('id')->get()->keyBy('id');

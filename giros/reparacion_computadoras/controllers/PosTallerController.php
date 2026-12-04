@@ -56,7 +56,8 @@ class PosTallerController
         $empresaId = (int) ($usuario->empresa_id ?? 1);
         $empresa = $this->obtenerEmpresaActual($empresaId);
         $dominio = $this->obtenerDominioActual($empresa);
-        $configInternas = $this->obtenerConfigInternas($empresaId);
+        $usrPos = $request->attributes->get('usuario_taller') ?? \Illuminate\Support\Facades\Auth::user();
+        $configInternas = $this->obtenerConfigInternas($empresaId, isset($usrPos->id) ? (int) $usrPos->id : null);
 
         $esPropietario = $usuario->esPropietarioGlobal();
         $sucursalFijaId = $usuario->sucursalAsignadaId();
@@ -952,25 +953,23 @@ class PosTallerController
      * Carga la configuración visual interna de la empresa desde JSON,
      * combinada con los valores predeterminados.
      */
-    private function obtenerConfigInternas(int $empresaId): array
+    private function obtenerConfigInternas(int $empresaId, ?int $usuarioId = null): array
     {
-        $jsonPath = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_publica.json");
-        $cfg = [];
-        if (is_file($jsonPath)) {
-            $decoded = json_decode((string) file_get_contents($jsonPath), true);
-            if (is_array($decoded)) {
-                $cfg = $decoded;
+        require_once __DIR__ . '/AutogestionTallerController.php';
+
+        $uid = $usuarioId;
+        if (! $uid) {
+            $authUsr = request()->attributes->get('usuario_taller') ?? \Illuminate\Support\Facades\Auth::user();
+            if (isset($authUsr->id)) {
+                $uid = (int) $authUsr->id;
             }
         }
 
-        return array_merge([
-            'fuente_familia' => 'Inter, system-ui, -apple-system, sans-serif',
-            'color_primario' => '#161c6f',
-            'color_acento' => '#1fbbdb',
-            'color_fondo' => '#09090b',
-            'color_tarjeta' => '#111115',
-            'icono_predeterminado' => '💻',
-        ], $cfg);
+        return \Giros\ReparacionComputadoras\Controllers\AutogestionTallerController::cargarConfiguracionPorAmbitoUsuario(
+            $empresaId,
+            'internas',
+            $uid
+        );
     }
 
     /**

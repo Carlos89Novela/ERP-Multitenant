@@ -44,12 +44,150 @@
         }
     </style>
 <style>[x-cloak]{display:none !important;}</style>
+@php
+    $bgTemaHex = ltrim((string) ($configInternas['color_fondo'] ?? '#09090b'), '#');
+    $esTemaClaroDyn = false;
+    if (preg_match('/^[0-9a-fA-F]{6}$/', $bgTemaHex)) {
+        $rT = hexdec(substr($bgTemaHex, 0, 2));
+        $gT = hexdec(substr($bgTemaHex, 2, 2));
+        $bT = hexdec(substr($bgTemaHex, 4, 2));
+        $esTemaClaroDyn = ((0.299 * $rT + 0.587 * $gT + 0.114 * $bT) > 150);
+    }
+@endphp
+<style id="taller-tema-dinamico-presets">
+    :root {
+        --taller-font: {{ $configInternas['fuente_familia'] ?? 'Inter, system-ui, -apple-system, sans-serif' }};
+        --taller-primary: {{ $configInternas['color_primario'] ?? '#6366f1' }};
+        --taller-accent: {{ $configInternas['color_acento'] ?? '#10b981' }};
+        --taller-bg: {{ $configInternas['color_fondo'] ?? '#09090b' }};
+        --taller-card: {{ $configInternas['color_tarjeta'] ?? '#111115' }};
+        @if($esTemaClaroDyn)
+        --taller-surface: #e2e8f0;
+        --taller-text: #0f172a;
+        --taller-muted: #475569;
+        --taller-border: #cbd5e1;
+        @else
+        --taller-surface: rgba(255, 255, 255, 0.05);
+        --taller-text: #f4f4f5;
+        --taller-muted: #a1a1aa;
+        --taller-border: rgba(255, 255, 255, 0.12);
+        @endif
+    }
+    html, body {
+        font-family: var(--taller-font);
+        background-color: var(--taller-bg) !important;
+        color: var(--taller-text) !important;
+        color-scheme: {{ $esTemaClaroDyn ? 'light' : 'dark' }};
+    }
+    aside {
+        background-color: var(--taller-card) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-card {
+        background-color: var(--taller-card) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-surface {
+        background-color: var(--taller-surface) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-input, input, select, textarea {
+        background-color: var(--taller-surface);
+        border-color: var(--taller-border);
+        color: var(--taller-text);
+    }
+    @if($esTemaClaroDyn)
+    aside a:not(.bg-indigo-600):not(.taller-sublink-activo),
+    aside summary,
+    aside button,
+    aside h2,
+    aside p,
+    main a:not([style*="var(--taller-primary)"]):not(.bg-indigo-600):not(.bg-emerald-600),
+    main h1, main h2, main h3, main h4, main label, main td, main th, main span, main p, main div {
+        color: #0f172a;
+    }
+    main .text-zinc-400,
+    main .text-zinc-500,
+    main .text-slate-400,
+    main .text-gray-400 {
+        color: #475569 !important;
+    }
+    main .text-white:not([style*="var(--taller-primary)"]):not(.bg-indigo-600):not(.bg-emerald-600),
+    main .text-zinc-100,
+    main .text-zinc-200,
+    main .text-zinc-300 {
+        color: #0f172a !important;
+    }
+    main .bg-amber-500\/10,
+    main .bg-amber-500\/15,
+    main .bg-amber-500\/20 {
+        background-color: #fef3c7 !important;
+        border-color: #f59e0b !important;
+    }
+    main .text-amber-200,
+    main .text-amber-300,
+    main .text-amber-400,
+    main .text-yellow-300 {
+        color: #92400e !important;
+    }
+    main .bg-emerald-500\/10,
+    main .bg-emerald-500\/15,
+    main .bg-emerald-500\/20 {
+        background-color: #d1fae5 !important;
+        border-color: #10b981 !important;
+    }
+    main .text-emerald-200,
+    main .text-emerald-300,
+    main .text-emerald-400,
+    main .text-green-300 {
+        color: #065f46 !important;
+    }
+    main .bg-sky-500\/10,
+    main .bg-sky-500\/15,
+    main .bg-sky-500\/20 {
+        background-color: #e0f2fe !important;
+        border-color: #0284c7 !important;
+    }
+    main .text-sky-200,
+    main .text-sky-300,
+    main .text-sky-400 {
+        color: #075985 !important;
+    }
+    main .bg-fuchsia-500\/10,
+    main .bg-fuchsia-500\/20 {
+        background-color: #fae8ff !important;
+        border-color: #d946ef !important;
+    }
+    main .text-fuchsia-200,
+    main .text-fuchsia-300 {
+        color: #701a75 !important;
+    }
+    main .bg-rose-500\/10,
+    main .bg-rose-500\/20 {
+        background-color: #ffe4e6 !important;
+        border-color: #f43f5e !important;
+    }
+    main .text-rose-200,
+    main .text-rose-300 {
+        color: #9f1239 !important;
+    }
+    @endif
+</style>
+<script>
+    document.documentElement.classList.toggle('tema-claro-taller', {{ $esTemaClaroDyn ? 'true' : 'false' }});
+</script>
 </head>
 <body class="min-h-screen md:h-screen md:overflow-hidden flex flex-col md:flex-row antialiased">
     @php
         $esInternas = ($ambito ?? 'publica') === 'internas';
         $esPromosDescuentos = ($ambito ?? 'publica') === 'promociones_descuentos';
         $tab = $tabActivo ?? 'general';
+        $rolAutogestion = str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($usuario->rol_empresa ?? ''))));
+        $esPropietarioAuto = $rolAutogestion === 'propietario';
+        $puedeGestionarPromos = in_array($rolAutogestion, ['propietario', 'gerente', 'subgerente', 'sub_gerente', 'admin', 'administrador'], true);
     @endphp
 
     @include('taller_computadoras::partials.sidebar_taller')
@@ -66,13 +204,15 @@
             </div>
 
             <div class="flex items-center gap-2">
+@if($esPropietarioAuto)
                 <a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'publica', 'tab' => 'general']) }}" class="px-3.5 py-2 text-xs font-semibold rounded-lg border" style="border-color: var(--taller-border); background-color: {{ (! $esInternas && ! $esPromosDescuentos) ? 'var(--taller-primary)' : 'var(--taller-surface)' }}; color: #fff;">
                     Página pública
                 </a>
-                <a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'internas']) }}" class="px-3.5 py-2 text-xs font-semibold rounded-lg border" style="border-color: var(--taller-border); background-color: {{ $esInternas ? 'var(--taller-primary)' : 'var(--taller-surface)' }}; color: #fff;">
+                @endif
+                <a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'internas']) }}" class="px-3.5 py-2 text-xs font-semibold rounded-lg border" style="border-color: var(--taller-border); background-color: {{ $esInternas ? 'var(--taller-primary)' : 'var(--taller-surface)' }}; color: {{ $esInternas ? '#ffffff' : 'var(--taller-text)' }};">
                     Páginas internas
                 </a>
-<a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos']) }}" class="px-3.5 py-2 text-xs font-semibold rounded-lg border" style="border-color: var(--taller-border); background-color: {{ $esPromosDescuentos ? 'var(--taller-primary)' : 'var(--taller-surface)' }}; color: #fff;">Promociones y Descuentos</a>
+<a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos']) }}" class="px-3.5 py-2 text-xs font-semibold rounded-lg border" style="border-color: var(--taller-border); background-color: {{ $esPromosDescuentos ? 'var(--taller-primary)' : 'var(--taller-surface)' }}; color: {{ $esPromosDescuentos ? '#ffffff' : 'var(--taller-text)' }};">Promociones y Descuentos</a>
             </div>
         </div>
 
@@ -118,9 +258,32 @@
                 <input type="hidden" name="ambito" value="{{ $ambito ?? 'publica' }}">
                 <input type="hidden" name="tab" value="general">
 
-                <h2 class="text-base font-semibold">
-                    {{ $esInternas ? 'Configuración de páginas internas' : 'Información general y apariencia pública' }}
-                </h2>
+                                <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b" style="border-color: var(--taller-border);">
+                    <div>
+                        <h2 class="text-base font-semibold">
+                            {{ $esInternas ? 'Configuración de páginas internas' : 'Información general y apariencia pública' }}
+                        </h2>
+                        @if($esInternas)
+                            <p class="text-xs mt-0.5" style="color: var(--taller-muted);">Elige un preset rápido o ajusta tus colores y tipografía.</p>
+                        @endif
+                    </div>
+                    @if($esInternas)
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" onclick="aplicarPresetInterno('indigo')" class="px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition hover:opacity-90" style="border-color: var(--taller-border); background-color: #111115; color: #f4f4f5;">
+                                Preset Índigo Oscuro
+                            </button>
+                            <button type="button" onclick="aplicarPresetInterno('esmeralda')" class="px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition hover:opacity-90" style="border-color: var(--taller-border); background-color: #0d1916; color: #ecfdf5;">
+                                Preset Esmeralda
+                            </button>
+                            <button type="button" onclick="aplicarPresetInterno('ambar')" class="px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition hover:opacity-90" style="border-color: var(--taller-border); background-color: #18140c; color: #fffbeb;">
+                                Preset Ámbar Ejecutivo
+                            </button>
+                            <button type="button" onclick="aplicarPresetInterno('claro')" class="px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition hover:opacity-90" style="border-color: #cbd5e1; background-color: #f8fafc; color: #0f172a;">
+                                Preset Claro
+                            </button>
+                        </div>
+                    @endif
+                </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
@@ -193,7 +356,7 @@
                         <label class="block text-xs mb-1" style="color: var(--taller-muted);">Ícono / Emoji</label>
                         <input type="text" name="icono_predeterminado" value="{{ old('icono_predeterminado', $config['icono_predeterminado'] ?? '💻') }}" class="w-full px-3.5 py-2 taller-input text-sm">
                     </div>
-                    <div>
+                                    <div>
                         <label class="block text-xs mb-1" style="color: var(--taller-muted);">Color primario</label>
                         <input type="color" name="color_primario" value="{{ old('color_primario', $config['color_primario'] ?? '#6366f1') }}" class="w-full h-10 px-1 py-1 taller-input">
                     </div>
@@ -464,11 +627,13 @@
 
 
                     </div>
-                    <form method="POST" action="{{ route('taller.computadoras.autogestion.combos.pos.destroy', ['comboId' => $cmb['id']]) }}">
+                    @if($puedeGestionarPromos)
+<form method="POST" action="{{ route('taller.computadoras.autogestion.combos.pos.destroy', ['comboId' => $cmb['id']]) }}">
                         @csrf
                         @method('DELETE')
                         <button type="submit" class="text-rose-400 hover:underline text-xs">Eliminar</button>
                     </form>
+@endif
                 </div>
         </div>
     
@@ -486,6 +651,12 @@
 
 @if(($ambito ?? 'publica') === 'promociones_descuentos')
 @php
+    $rolPromoActual = str_replace(['-', ' '], '_', mb_strtolower(trim((string) (($usuario->rol_empresa ?? null) ?? (\Illuminate\Support\Facades\Auth::user()->rol_empresa ?? '')))));
+    $puedeGestionarPromos = in_array($rolPromoActual, ['propietario', 'gerente', 'subgerente', 'sub_gerente', 'admin', 'administrador'], true);
+@endphp
+@php
+    $rolPromoCheck = str_replace(['-', ' '], '_', mb_strtolower(trim((string) (($usuario->rol_empresa ?? null) ?? (\Illuminate\Support\Facades\Auth::user()->rol_empresa ?? '')))));
+    $puedeGestionarPromos = in_array($rolPromoCheck, ['propietario', 'gerente', 'subgerente', 'sub_gerente', 'admin', 'administrador'], true);
     $usuarioAuto = \Illuminate\Support\Facades\Auth::user();
     $empActivaAuto = (int) ($usuarioAuto->empresa_id ?? ($empresa->id ?? session('taller_empresa_id', 1) ?: 1));
     $empSlugAuto = preg_replace('/[^a-zA-Z0-9_-]/', '_', (string) $empActivaAuto);
@@ -671,9 +842,13 @@
             </button>
         </div>
 
+@if($puedeGestionarPromos)
         <button type="button" id="btnNuevaPromoCombo" class="px-4 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer" style="background-color: var(--taller-primary);">
             + Nueva Promoción / Combo
         </button>
+        @else
+            <span class="px-3 py-1.5 rounded-lg text-xs font-medium taller-surface" style="color: var(--taller-muted);">Solo visualización</span>
+        @endif
     </div>
 
     {{-- SUBFILTROS POR TIPO DENTRO DE LA PESTAÑA ACTIVA --}}
@@ -711,7 +886,11 @@
 
     {{-- TARJETAS DE PROMOCIONES, COMBOS Y DESCUENTOS --}}
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="gridTarjetasPromos">
-        @foreach($combosEvaluados as $cmb)
+        @php
+    $rolPromoFinal = str_replace(['-', ' '], '_', mb_strtolower(trim((string) (($usuario->rol_empresa ?? null) ?? ($usuarioAuto->rol_empresa ?? null) ?? (\Illuminate\Support\Facades\Auth::user()->rol_empresa ?? '')))));
+    $puedeGestionarPromos = in_array($rolPromoFinal, ['propietario', 'gerente', 'subgerente', 'sub_gerente', 'admin', 'administrador'], true);
+@endphp
+@foreach($combosEvaluados as $cmb)
             @php
                 $actCmb = (bool) ($cmb['activo'] ?? true);
                 $esVig = (bool) ($cmb['es_vigente'] ?? true);
@@ -818,6 +997,7 @@
 
                 <div class="pt-2 border-t flex items-center justify-between gap-2 text-xs" style="border-color: var(--taller-border);">
                     <div class="flex items-center gap-2">
+                        @if($puedeGestionarPromos)
                         <form method="POST" action="{{ route('taller.computadoras.autogestion.combos.pos.update', ['comboId' => $cmb['id']]) }}">
                             @csrf
                             @method('PATCH')
@@ -829,12 +1009,17 @@
                         <button type="button" data-btn-editar-promo data-promo-json='@json($cmb)' class="px-2.5 py-1 rounded text-xs font-medium cursor-pointer taller-surface">
                             Editar
                         </button>
+                    @else
+                        <span class="text-[11px]" style="color: var(--taller-muted);">Solo visualización</span>
+                    @endif
                     </div>
-                    <form method="POST" action="{{ route('taller.computadoras.autogestion.combos.pos.destroy', ['comboId' => $cmb['id']]) }}" onsubmit="return confirm('¿Eliminar esta promoción o combo?')">
+                    @if($puedeGestionarPromos)
+<form method="POST" action="{{ route('taller.computadoras.autogestion.combos.pos.destroy', ['comboId' => $cmb['id']]) }}" onsubmit="return confirm('¿Eliminar esta promoción o combo?')">
                         @csrf
                         @method('DELETE')
                         <button type="submit" class="text-rose-400 hover:underline text-xs font-medium cursor-pointer">Eliminar</button>
                     </form>
+@endif
                 </div>
             </div>
         @endforeach
@@ -1407,4 +1592,92 @@ document.addEventListener('change', function (e) {
         }
     }
 });
+</script>
+
+<script>
+function aplicarPresetInterno(clave) {
+    const presets = {
+        indigo: {
+            primario: '#6366f1',
+            acento: '#10b981',
+            fondo: '#09090b',
+            tarjeta: '#111115',
+            fuente: 'Inter, system-ui, -apple-system, sans-serif',
+            claro: false
+        },
+        esmeralda: {
+            primario: '#10b981',
+            acento: '#38bdf8',
+            fondo: '#07110e',
+            tarjeta: '#0f1d19',
+            fuente: 'Inter, system-ui, -apple-system, sans-serif',
+            claro: false
+        },
+        ambar: {
+            primario: '#f59e0b',
+            acento: '#6366f1',
+            fondo: '#0c0a07',
+            tarjeta: '#16120c',
+            fuente: 'Georgia, serif',
+            claro: false
+        },
+        claro: {
+            primario: '#4f46e5',
+            acento: '#059669',
+            fondo: '#f4f6f9',
+            tarjeta: '#ffffff',
+            fuente: 'Inter, system-ui, -apple-system, sans-serif',
+            claro: true
+        }
+    };
+
+    const p = presets[clave];
+    if (!p) return;
+
+    const form = document.querySelector('input[name="color_primario"]')?.closest('form');
+    if (!form) return;
+
+    const inpPrimario = form.querySelector('input[name="color_primario"]');
+    const inpAcento   = form.querySelector('input[name="color_acento"]');
+    const inpFondo    = form.querySelector('input[name="color_fondo"]');
+    const inpTarjeta  = form.querySelector('input[name="color_tarjeta"]');
+    const selFuente   = form.querySelector('select[name="fuente_familia"]');
+
+    if (inpPrimario) inpPrimario.value = p.primario;
+    if (inpAcento)   inpAcento.value   = p.acento;
+    if (inpFondo)    inpFondo.value    = p.fondo;
+    if (inpTarjeta)  inpTarjeta.value  = p.tarjeta;
+
+    if (selFuente) {
+        const existe = Array.from(selFuente.options).some(opt => opt.value === p.fuente);
+        if (existe) {
+            selFuente.value = p.fuente;
+        }
+    }
+
+    const root = document.documentElement;
+    root.style.setProperty('--taller-primary', p.primario);
+    root.style.setProperty('--taller-accent', p.acento);
+    root.style.setProperty('--taller-bg', p.fondo);
+    root.style.setProperty('--taller-card', p.tarjeta);
+    if (selFuente && selFuente.value) {
+        root.style.setProperty('--taller-font', selFuente.value);
+    }
+
+    if (p.claro) {
+        root.style.setProperty('--taller-surface', '#e2e8f0');
+        root.style.setProperty('--taller-text', '#0f172a');
+        root.style.setProperty('--taller-muted', '#475569');
+        root.style.setProperty('--taller-border', '#cbd5e1');
+        document.documentElement.style.colorScheme = 'light';
+        document.documentElement.classList.toggle('tema-claro-taller', true);
+    } else {
+        root.style.setProperty('--taller-surface', '#18181b');
+        root.style.setProperty('--taller-text', '#f4f4f5');
+        root.style.setProperty('--taller-muted', '#a1a1aa');
+        root.style.setProperty('--taller-border', '#27272a');
+        document.documentElement.style.colorScheme = 'dark';
+        document.documentElement.classList.toggle('tema-claro-taller', false);
+    }
+}
 </script>

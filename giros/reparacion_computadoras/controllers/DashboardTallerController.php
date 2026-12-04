@@ -26,6 +26,11 @@ class DashboardTallerController extends Controller
         /** @var UsuarioTaller $usuario */
         $usuario = $request->attributes->get('usuario_taller');
 
+        $rolMostradorCheck = str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($usuario->rol_empresa ?? ''))));
+        if (str_contains($rolMostradorCheck, 'mostrador') || $rolMostradorCheck === 'cajero') {
+            return redirect()->route('taller.computadoras.pos');
+        }
+
         $empresa = DB::connection('mysql')
             ->table('empresas')
             ->where('id', $usuario->empresa_id)
@@ -324,7 +329,7 @@ class DashboardTallerController extends Controller
         $productosMenosSolicitados = array_slice($productosAsc, 0, 6, true);
 
         require_once __DIR__ . '/AutogestionTallerController.php';
-        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito((int) $usuario->empresa_id, 'internas');
+        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbitoUsuario((int) $usuario->empresa_id, 'internas', (int) $usuario->id);
 
         return view('taller_computadoras::dashboard', [
             'configInternas' => $configInternas,
@@ -337,7 +342,19 @@ class DashboardTallerController extends Controller
                 'refacciones_bajas' => $refaccionesBajas,
                 'equipo_activo' => $totalUsuarios,
             ],
-            'ultimasOrdenes' => $ultimasOrdenes,
+            'ultimasOrdenes' => $ultimasOrdenes->filter(function ($ord) use ($rangoDesde, $rangoHasta) {
+                $rawFecha = is_array($ord)
+                    ? ($ord['created_at'] ?? $ord['actualizado_en'] ?? null)
+                    : ($ord->created_at ?? $ord->actualizado_en ?? null);
+                if (! $rawFecha) {
+                    return true;
+                }
+                try {
+                    return Carbon::parse((string) $rawFecha)->betweenIncluded($rangoDesde, $rangoHasta);
+                } catch (\Throwable) {
+                    return true;
+                }
+            })->values(),
             'sucursales' => $sucursales,
             'esPropietario' => $esPropietario,
             'sucursalFijaId' => $sucursalFijaId,
@@ -351,17 +368,71 @@ class DashboardTallerController extends Controller
                 'fecha_fin' => $fechaFin,
                 'etiqueta' => $rangoDesde->format('d/m/Y') . ' — ' . $rangoHasta->format('d/m/Y'),
             ],
-            'analitica' => [
-                'total_ordenes_periodo' => $ordenesPeriodo->count(),
-                'servicios_mas' => $serviciosMasSolicitados,
-                'servicios_menos' => $serviciosMenosSolicitados,
-                'productos_mas' => $productosMasSolicitados,
-                'productos_menos' => $productosMenosSolicitados,
-                'tecnicos_conteo' => $conteoTecnicos,
-                'promedio_horas_solucion' => $promedioHorasSolucion,
-                'promedios_por_servicio' => $promediosPorServicio,
-                'detalle_tiempos_ordenes' => array_slice($detalleTiemposOrdenes, 0, 8),
-            ],
+            'analitica' => (function () use ($conn, $schema, $usuario, $sucursalRestringida, $rangoDesde, $rangoHasta, $ordenesPeriodo, $serviciosMasSolicitados, $serviciosMenosSolicitados, $productosMasSolicitados, $productosMenosSolicitados, $conteoTecnicos, $promedioHorasSolucion, $promediosPorServicio, $detalleTiemposOrdenes) {
+                $cntGarServicio = 0;
+                $cntGarDefecto = 0;
+                $cntDevSinAbrir = 0;
+
+                if ($schema->hasTable('garantias_servicio_taller')) {
+                    $qGs = $conn->table('garantias_servicio_taller')->where('empresa_id', $usuario->empresa_id);
+                    if ($sucursalRestringida !== null && $schema->hasColumn('garantias_servicio_taller', 'sucursal_id')) {
+                        $qGs->where('sucursal_id', $sucursalRestringida);
+                    }
+                    foreach ($qGs->get() as $gs) {
+                        $rawF = $gs->created_at ?? null;
+                        if ($rawF) {
+                            try {
+                                if (! Carbon::parse((string) $rawF)->betweenIncluded($rangoDesde, $rangoHasta)) {
+                                    continue;
+                                }
+                            } catch (\Throwable) {
+                            }
+                        }
+                        $cntGarServicio++;
+                    }
+                }
+
+                if ($schema->hasTable('devoluciones_garantias_accesorios_taller')) {
+                    $qGa = $conn->table('devoluciones_garantias_accesorios_taller')->where('empresa_id', $usuario->empresa_id);
+                    if ($sucursalRestringida !== null && $schema->hasColumn('devoluciones_garantias_accesorios_taller', 'sucursal_id')) {
+                        $qGa->where('sucursal_id', $sucursalRestringida);
+                    }
+                    foreach ($qGa->get() as $ga) {
+                        $rawF = $ga->created_at ?? null;
+                        if ($rawF) {
+                            try {
+                                if (! Carbon::parse((string) $rawF)->betweenIncluded($rangoDesde, $rangoHasta)) {
+                                    continue;
+                                }
+                            } catch (\Throwable) {
+                            }
+                        }
+                        if (($ga->tipo_recepcion ?? '') === 'devolucion_sin_abrir') {
+                            $cntDevSinAbrir++;
+                        } else {
+                            $cntGarDefecto++;
+                        }
+                    }
+                }
+
+                return [
+                    'total_ordenes_periodo' => $ordenesPeriodo->count(),
+                    'servicios_mas' => $serviciosMasSolicitados,
+                    'servicios_menos' => $serviciosMenosSolicitados,
+                    'productos_mas' => $productosMasSolicitados,
+                    'productos_menos' => $productosMenosSolicitados,
+                    'tecnicos_conteo' => $conteoTecnicos,
+                    'promedio_horas_solucion' => $promedioHorasSolucion,
+                    'promedios_por_servicio' => $promediosPorServicio,
+                    'detalle_tiempos_ordenes' => array_slice($detalleTiemposOrdenes, 0, 8),
+                    'garantias_devoluciones' => [
+                        'Garantías de servicio' => $cntGarServicio,
+                        'Garantías por defecto' => $cntGarDefecto,
+                        'Devoluciones sin abrir' => $cntDevSinAbrir,
+                    ],
+                    'total_garantias_devoluciones' => $cntGarServicio + $cntGarDefecto + $cntDevSinAbrir,
+                ];
+            })(),
         ]);
     }
 }

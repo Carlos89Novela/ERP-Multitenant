@@ -1,0 +1,12 @@
+{
+    "titulo_panel": "Panel de Control — Reparación de Computadoras",
+    "subtitulo_panel": "Gestión operativa aislada del taller",
+    "fuente_familia": "Inter, system-ui, -apple-system, sans-serif",
+    "icono_predeterminado": "💻",
+    "color_primario": "#f59e0b",
+    "color_acento": "#6366f1",
+    "color_fondo": "#0c0a07",
+    "color_tarjeta": "#16120c",
+    "mostrar_metricas": true,
+    "mostrar_ultimas_ordenes": true
+}

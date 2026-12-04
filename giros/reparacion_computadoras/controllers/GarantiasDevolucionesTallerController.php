@@ -271,7 +271,7 @@ class GarantiasDevolucionesTallerController extends Controller
             $mapaAlmacenes[(int) $a->id] = (string) $a->nombre;
         }
 
-        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito($empresaId, 'internas');
+        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbitoUsuario($empresaId, 'internas', isset($usuario->id) ? (int) $usuario->id : null);
 
         return view('taller_computadoras::garantias_devoluciones', [
             'usuario' => $usuario,
@@ -758,6 +758,7 @@ class GarantiasDevolucionesTallerController extends Controller
                 'empresa_id' => $empresaId,
                 'almacen_id' => $almacenDestinoId,
                 'producto_id' => $productoId,
+                'grupo_id' => (string) \Illuminate\Support\Str::uuid(),
                 'folio' => 'ENT-' . $row->folio_recepcion,
                 'tipo' => 'entrada',
                 'cantidad' => $cantMov,
