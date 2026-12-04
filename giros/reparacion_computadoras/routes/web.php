@@ -94,6 +94,8 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
             ->name('taller.computadoras.ordenes.ver');
         Route::post('/ordenes/{folio}/actualizar', [OrdenesTallerController::class, 'actualizar'])
             ->name('taller.computadoras.ordenes.actualizar');
+        Route::post('/ordenes/{folio}/tomar', [OrdenesTallerController::class, 'tomarServicio'])
+            ->name('taller.computadoras.ordenes.tomar');
 
         // Punto de venta (POS)
         Route::get('/pos', [PosTallerController::class, 'index'])
@@ -106,6 +108,8 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
             ->name('taller.computadoras.pos.ticket.termico');
         Route::post('/pos/turnos/abrir', [TurnosCajaTallerController::class, 'abrirTurno'])
             ->name('taller.computadoras.pos.turnos.abrir');
+        Route::post('/pos/turnos/{turnoId}/conteo', [TurnosCajaTallerController::class, 'completarConteoTurno'])
+            ->name('taller.computadoras.pos.turnos.conteo');
         Route::post('/pos/cortes', [TurnosCajaTallerController::class, 'generarCorte'])
             ->name('taller.computadoras.pos.cortes.store');
         Route::get('/pos/cortes/{corteId}/ticket', [TurnosCajaTallerController::class, 'ticketCorte'])
@@ -161,6 +165,7 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
         // Cierre de sesión y cambio de contraseña temporal
         Route::post('/logout', [LoginTallerController::class, 'logout'])
             ->name('taller.computadoras.logout');
+        Route::get('/logout', [LoginTallerController::class, 'logout']);
         Route::get('/cambiar-password-temporal', [CambioPasswordTemporalTallerController::class, 'show'])
             ->name('taller.computadoras.password.temporal');
         Route::post('/cambiar-password-temporal', [CambioPasswordTemporalTallerController::class, 'update'])

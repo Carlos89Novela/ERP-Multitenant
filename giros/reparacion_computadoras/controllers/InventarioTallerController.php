@@ -407,7 +407,8 @@ class InventarioTallerController
             : null;
 
         require_once __DIR__ . '/AutogestionTallerController.php';
-        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito((int) $propietario->empresa_id, 'internas');
+        $uidInv = isset($usuario->id) ? (int) $usuario->id : (isset($propietario->id) ? (int) $propietario->id : null);
+        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbitoUsuario((int) $propietario->empresa_id, 'internas', $uidInv);
 
         // Determinar sección activa a partir de la ruta nombrada o parámetro
         $seccion = (string) ($request->route('seccion') ?? $request->query('seccion', 'general'));

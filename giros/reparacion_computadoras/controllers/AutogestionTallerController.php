@@ -187,6 +187,22 @@ class AutogestionTallerController extends Controller
     {
         static::guardarConfigBd($empresaId, 'publica', $data);
     }
+        public static function cargarConfiguracionPorAmbitoUsuario(int $empresaId, string $ambito, ?int $usuarioId = null): array
+    {
+        $baseCfg = static::cargarConfiguracionPorAmbito($empresaId, $ambito);
+        if ($ambito === 'internas' && $usuarioId) {
+            $rutaUsr = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_usuario_{$usuarioId}_internas.json");
+            if (file_exists($rutaUsr)) {
+                $decoded = json_decode((string) file_get_contents($rutaUsr), true);
+                if (is_array($decoded)) {
+                    return array_replace_recursive($baseCfg, $decoded);
+                }
+            }
+        }
+
+        return $baseCfg;
+    }
+
     public static function cargarConfiguracionPorAmbito(int $empresaId, string $ambito = 'publica'): array
     {
         $ambito = in_array($ambito, ['publica', 'internas', 'promociones_descuentos'], true) ? $ambito : 'publica';
@@ -252,7 +268,7 @@ class AutogestionTallerController extends Controller
         $tabActivo = in_array($tabActivo, ['general', 'carrusel', 'servicios', 'promociones'], true) ? $tabActivo : 'general';
 
         $configPublica = static::cargarConfiguracionPublica((int) $usuario->empresa_id);
-        $configInternas = static::cargarConfiguracionPorAmbito((int) $usuario->empresa_id, 'internas');
+        $configInternas = static::cargarConfiguracionPorAmbitoUsuario((int) $usuario->empresa_id, 'internas', (int) $usuario->id);
         $config = $ambito === 'internas' ? $configInternas : $configPublica;
 
         return view('taller_computadoras::autogestion', [
@@ -326,7 +342,7 @@ class AutogestionTallerController extends Controller
         }
 
         if ($ambito === 'internas') {
-            $config['internas'] = [
+            $datosInternasUsr = [
                 'titulo_panel' => $datos['titulo_panel'] ?: 'Panel de Control — Reparación de Computadoras',
                 'subtitulo_panel' => $datos['subtitulo_panel'] ?? '',
                 'fuente_familia' => $fuenteElegida,
@@ -338,6 +354,11 @@ class AutogestionTallerController extends Controller
                 'mostrar_metricas' => $request->boolean('mostrar_metricas'),
                 'mostrar_ultimas_ordenes' => $request->boolean('mostrar_ultimas_ordenes'),
             ];
+            static::guardarConfiguracionInternasUsuario($empresaId, (int) $usuario->id, $datosInternasUsr);
+
+            return redirect()
+                ->route('taller.computadoras.autogestion', ['ambito' => $ambito, 'tab' => $request->input('tab', 'general')])
+                ->with('status', 'Configuración de las páginas internas guardada para tu usuario.');
         } else {
             $config['color_primario'] = $datos['color_primario'];
             $config['color_acento'] = $datos['color_acento'];
@@ -802,5 +823,22 @@ class AutogestionTallerController extends Controller
         return redirect()
             ->route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos'])
             ->with('status', 'Promoción / descuento eliminado.');
+    }
+    private function exigirPermisoPromociones(\Illuminate\Http\Request $request): void
+    {
+        $u = $request->attributes->get('usuario_taller') ?? \Illuminate\Support\Facades\Auth::user();
+        $rol = str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($u->rol_empresa ?? ''))));
+        if (! in_array($rol, ['propietario', 'gerente', 'subgerente', 'sub_gerente', 'admin', 'administrador'], true)) {
+            abort(403, 'Solo propietario, gerente o subgerente pueden crear o modificar promociones y descuentos.');
+        }
+    }
+    public static function guardarConfiguracionInternasUsuario(int $empresaId, int $usuarioId, array $datosInternas): void
+    {
+        $dir = storage_path('app/giros/reparacion_computadoras');
+        if (! is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        $rutaUsr = $dir . "/empresa_{$empresaId}_usuario_{$usuarioId}_internas.json";
+        file_put_contents($rutaUsr, json_encode($datosInternas, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
     }
 }

@@ -111,7 +111,10 @@ class LoginTallerController extends Controller
                 return redirect()->route('taller.computadoras.password.temporal');
             }
 
-            return redirect()->route('taller.computadoras.dashboard');
+            $rolPostLogin = str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($uAct->rol_empresa ?? ''))));
+        return (str_contains($rolPostLogin, 'mostrador') || $rolPostLogin === 'cajero')
+            ? redirect()->route('taller.computadoras.pos')
+            : redirect()->route('taller.computadoras.dashboard');
         }
 
         $this->registrarVistasLocales();
@@ -201,7 +204,7 @@ class LoginTallerController extends Controller
 
         $respuesta = (bool) $usuario->debe_cambiar_password
             ? redirect()->route('taller.computadoras.password.temporal')
-            : redirect()->route('taller.computadoras.dashboard');
+            : (str_contains(str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($usuario->rol_empresa ?? '')))), 'mostrador') || str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($usuario->rol_empresa ?? '')))) === 'cajero' ? redirect()->route('taller.computadoras.pos') : redirect()->route('taller.computadoras.dashboard'));
 
         // Configurar cookie para recordar correo electrónico
         if ($recordarUsuario) {

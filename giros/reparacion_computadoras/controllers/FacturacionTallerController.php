@@ -1053,33 +1053,12 @@ class FacturacionTallerController extends Controller
             ? $conn->table('creditos_cliente_taller')->where('empresa_id', $empresaId)->orderByDesc('id')->get()
             : collect();
 
-        $configInternas = [];
-        try {
-            $rutaCfg = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_config.json");
-            if (is_file($rutaCfg)) {
-                $decCfg = json_decode((string) file_get_contents($rutaCfg), true);
-                if (is_array($decCfg)) {
-                    $configInternas = $decCfg;
-                }
-            }
-        } catch (\Throwable) {
-        }
-        try {
-            if (is_file($base = base_path('giros/reparacion_computadoras/controllers/PosTallerController.php'))) {
-                $configInternas = [];
-        try {
-            $rutaCfg = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_config.json");
-            if (is_file($rutaCfg)) {
-                $decCfg = json_decode((string) file_get_contents($rutaCfg), true);
-                if (is_array($decCfg)) {
-                    $configInternas = $decCfg;
-                }
-            }
-        } catch (\Throwable) {
-        }
-            }
-        } catch (\Throwable) {
-        }
+        require_once __DIR__ . '/AutogestionTallerController.php';
+        $configInternas = \Giros\ReparacionComputadoras\Controllers\AutogestionTallerController::cargarConfiguracionPorAmbitoUsuario(
+            $empresaId,
+            'internas',
+            isset($usuario->id) ? (int) $usuario->id : null
+        );
 
         return view('taller_computadoras::notas_credito', [
             'usuario' => $usuario,

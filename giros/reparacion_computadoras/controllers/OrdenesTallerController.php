@@ -42,6 +42,8 @@ class OrdenesTallerController extends Controller
         'propietario',
         'gerente',
         'subgerente',
+        'tecnico',
+        'técnico',
         'admin',
         'administrador',
     ];
@@ -278,7 +280,7 @@ class OrdenesTallerController extends Controller
 
         $empresa = $this->resolverEmpresa($usuario);
         require_once __DIR__ . '/AutogestionTallerController.php';
-        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito((int) $usuario->empresa_id, 'internas');
+        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbitoUsuario((int) $usuario->empresa_id, 'internas', (int) $usuario->id);
 
         $todas = $this->obtenerOrdenesBd((int) $usuario->empresa_id);
         $orden = null;
@@ -407,7 +409,7 @@ class OrdenesTallerController extends Controller
         $empresa = $this->resolverEmpresa($usuario);
 
         require_once __DIR__ . '/AutogestionTallerController.php';
-        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbito((int) $usuario->empresa_id, 'internas');
+        $configInternas = AutogestionTallerController::cargarConfiguracionPorAmbitoUsuario((int) $usuario->empresa_id, 'internas', (int) $usuario->id);
 
         $todas = $this->obtenerOrdenesBd((int) $usuario->empresa_id);
         $filtroEstado = trim((string) $request->query('estado', ''));
@@ -420,23 +422,10 @@ class OrdenesTallerController extends Controller
         $ordenesFiltradas = array_values(array_filter($todas, function ($o) use ($filtroEstado, $busqueda, $hoyFecha, $inicioTurno, $turnoAbierto) {
             $estadoNorm = mb_strtolower(trim((string) ($o['estado'] ?? '')));
 
-            // Si no se filtra explícitamente por "Entregado", ocultar las órdenes ya cobradas/entregadas
-            if ($filtroEstado === '' && $estadoNorm === 'entregado') {
-                return false;
-            }
-            if ($filtroEstado !== '' && $estadoNorm !== mb_strtolower($filtroEstado)) {
-                return false;
-            }
-
-            // Mostrar únicamente órdenes del día en cuestión / turno activo cuando no hay una búsqueda por folio/cliente
-            // (las órdenes por garantía activas permanecen visibles para seguimiento)
-            $esOrdenGarantia = str_contains(mb_strtolower((string) ($o['servicio'] ?? '')), 'garantía')
-                || str_contains(mb_strtolower((string) ($o['servicio'] ?? '')), 'garantia')
-                || str_contains(mb_strtolower((string) ($o['falla_reportada'] ?? '')), '[garantía')
-                || str_contains(mb_strtolower((string) ($o['falla_reportada'] ?? '')), '[garantia');
-            if ($busqueda === '' && $filtroEstado === '' && ! $esOrdenGarantia) {
-                $fechaRef = substr((string) ($o['actualizado_en'] ?? ($o['updated_at'] ?? ($o['created_at'] ?? ''))), 0, 10);
-                if ($fechaRef !== '' && $fechaRef !== $hoyFecha && $fechaRef !== $inicioTurno) {
+            if ($filtroEstado !== '') {
+                $filtroNorm = str_replace('_', ' ', mb_strtolower(trim($filtroEstado)));
+                $estadoEspacio = str_replace('_', ' ', $estadoNorm);
+                if ($estadoNorm !== mb_strtolower($filtroEstado) && $estadoEspacio !== $filtroNorm) {
                     return false;
                 }
             }
@@ -475,7 +464,12 @@ class OrdenesTallerController extends Controller
         }
         unset($ordItem);
 
-        $filtroSucursal = $esPropietarioOrdenes ? trim((string) $request->query('sucursal_id', '')) : '';
+        $sucursalUsuarioOrdenes = ! empty($usuario->sucursal_id)
+            ? (string) ((int) $usuario->sucursal_id)
+            : (string) $sucursalDefaultId;
+        $filtroSucursal = $esPropietarioOrdenes
+            ? trim((string) $request->query('sucursal_id', ''))
+            : $sucursalUsuarioOrdenes;
 
         foreach ($ordenesFiltradas as &$ordFilt) {
             $sid = isset($ordFilt['sucursal_id']) && $ordFilt['sucursal_id'] !== null && $ordFilt['sucursal_id'] !== ''
@@ -1101,5 +1095,62 @@ class OrdenesTallerController extends Controller
         }
 
         return [];
+    }
+    public function tomarServicio(Request $request, string $folio): RedirectResponse
+    {
+        $usuario = $this->resolverUsuario($request);
+        if (! $usuario || ! $this->rolPermitido($usuario->rol_empresa ?? null)) {
+            return redirect()->route('taller.computadoras.login');
+        }
+
+        $empresaId = (int) $usuario->empresa_id;
+        $this->configurarConexionGiro();
+        $conn = DB::connection(self::CONEXION_GIRO);
+        $schema = Schema::connection(self::CONEXION_GIRO);
+
+        if ($schema->hasTable('ordenes_reparacion')) {
+            $orden = $conn->table('ordenes_reparacion')
+                ->where('empresa_id', $empresaId)
+                ->where('folio', $folio)
+                ->first();
+
+            if ($orden) {
+                $update = [
+                    'asignado_a_id' => (int) $usuario->id,
+                    'asignado_a_nombre' => (string) ($usuario->name ?? 'Técnico'),
+                ];
+                if ($schema->hasColumn('ordenes_reparacion', 'estado')) {
+                    $estActual = mb_strtolower(trim((string) ($orden->estado ?? '')));
+                    if (in_array($estActual, ['', 'recibida', 'recibido', 'pendiente', 'en_espera', 'en espera'], true)) {
+                        $update['estado'] = 'en_reparacion';
+                    }
+                }
+                if ($schema->hasColumn('ordenes_reparacion', 'updated_at')) {
+                    $update['updated_at'] = now();
+                }
+                $conn->table('ordenes_reparacion')->where('id', (int) $orden->id)->update($update);
+            }
+        }
+
+        $rutaJson = storage_path("app/giros/reparacion_computadoras/empresa_{$empresaId}_ordenes.json");
+        if (file_exists($rutaJson)) {
+            $lista = json_decode((string) file_get_contents($rutaJson), true);
+            if (is_array($lista)) {
+                foreach ($lista as &$item) {
+                    if (is_array($item) && (string) ($item['folio'] ?? '') === $folio) {
+                        $item['asignado_a_id'] = (int) $usuario->id;
+                        $item['asignado_a_nombre'] = (string) ($usuario->name ?? 'Técnico');
+                        $estItem = mb_strtolower(trim((string) ($item['estado'] ?? '')));
+                        if (in_array($estItem, ['', 'recibida', 'recibido', 'pendiente', 'en_espera', 'en espera'], true)) {
+                            $item['estado'] = 'en_reparacion';
+                        }
+                    }
+                }
+                unset($item);
+                file_put_contents($rutaJson, json_encode(array_values($lista), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+            }
+        }
+
+        return back()->with('success', "Servicio {$folio} tomado y asignado a " . ($usuario->name ?? 'tu estación') . '.');
     }
 }

@@ -7,19 +7,155 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         :root {
-            --taller-bg: #09090b;
-            --taller-card: #111114;
+            --taller-font: {{ $configInternas['fuente_familia'] ?? 'Inter, system-ui, -apple-system, sans-serif' }};
+            --taller-primary: {{ $configInternas['color_primario'] ?? '#4f46e5' }};
+            --taller-accent: {{ $configInternas['color_acento'] ?? '#10b981' }};
+            --taller-bg: {{ $configInternas['color_fondo'] ?? '#09090b' }};
+            --taller-card: {{ $configInternas['color_tarjeta'] ?? '#111115' }};
             --taller-surface: #18181b;
             --taller-border: #27272a;
             --taller-text: #f4f4f5;
             --taller-muted: #a1a1aa;
-            --taller-primary: #4f46e5;
-            --taller-accent: #f59e0b;
         }
-        body { background-color: var(--taller-bg); color: var(--taller-text); font-family: ui-sans-serif, system-ui, sans-serif; }
+        body { font-family: var(--taller-font); background-color: var(--taller-bg); color: var(--taller-text); }
         .taller-card { background-color: var(--taller-card); border: 1px solid var(--taller-border); border-radius: 0.75rem; }
         .taller-surface { background-color: var(--taller-surface); border: 1px solid var(--taller-border); border-radius: 0.5rem; }
     </style>
+@php
+    $bgTemaHex = ltrim((string) ($configInternas['color_fondo'] ?? '#09090b'), '#');
+    $esTemaClaroDyn = false;
+    if (preg_match('/^[0-9a-fA-F]{6}$/', $bgTemaHex)) {
+        $rT = hexdec(substr($bgTemaHex, 0, 2));
+        $gT = hexdec(substr($bgTemaHex, 2, 2));
+        $bT = hexdec(substr($bgTemaHex, 4, 2));
+        $esTemaClaroDyn = ((0.299 * $rT + 0.587 * $gT + 0.114 * $bT) > 150);
+    }
+@endphp
+<style id="taller-tema-dinamico-presets">
+    :root {
+        --taller-font: {{ $configInternas['fuente_familia'] ?? 'Inter, system-ui, -apple-system, sans-serif' }};
+        --taller-primary: {{ $configInternas['color_primario'] ?? '#6366f1' }};
+        --taller-accent: {{ $configInternas['color_acento'] ?? '#10b981' }};
+        --taller-bg: {{ $configInternas['color_fondo'] ?? '#09090b' }};
+        --taller-card: {{ $configInternas['color_tarjeta'] ?? '#111115' }};
+        @if($esTemaClaroDyn)
+        --taller-surface: #e2e8f0;
+        --taller-text: #0f172a;
+        --taller-muted: #475569;
+        --taller-border: #cbd5e1;
+        @else
+        --taller-surface: rgba(255, 255, 255, 0.05);
+        --taller-text: #f4f4f5;
+        --taller-muted: #a1a1aa;
+        --taller-border: rgba(255, 255, 255, 0.12);
+        @endif
+    }
+    html, body {
+        font-family: var(--taller-font);
+        background-color: var(--taller-bg) !important;
+        color: var(--taller-text) !important;
+        color-scheme: {{ $esTemaClaroDyn ? 'light' : 'dark' }};
+    }
+    aside {
+        background-color: var(--taller-card) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-card {
+        background-color: var(--taller-card) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-surface {
+        background-color: var(--taller-surface) !important;
+        border-color: var(--taller-border) !important;
+        color: var(--taller-text) !important;
+    }
+    .taller-input, input, select, textarea {
+        background-color: var(--taller-surface);
+        border-color: var(--taller-border);
+        color: var(--taller-text);
+    }
+    @if($esTemaClaroDyn)
+    aside a:not(.bg-indigo-600):not(.taller-sublink-activo),
+    aside summary,
+    aside button,
+    aside h2,
+    aside p,
+    main a:not([style*="var(--taller-primary)"]):not(.bg-indigo-600):not(.bg-emerald-600),
+    main h1, main h2, main h3, main h4, main label, main td, main th, main span, main p, main div {
+        color: #0f172a;
+    }
+    main .text-zinc-400,
+    main .text-zinc-500,
+    main .text-slate-400,
+    main .text-gray-400 {
+        color: #475569 !important;
+    }
+    main .text-white:not([style*="var(--taller-primary)"]):not(.bg-indigo-600):not(.bg-emerald-600),
+    main .text-zinc-100,
+    main .text-zinc-200,
+    main .text-zinc-300 {
+        color: #0f172a !important;
+    }
+    main .bg-amber-500\/10,
+    main .bg-amber-500\/15,
+    main .bg-amber-500\/20 {
+        background-color: #fef3c7 !important;
+        border-color: #f59e0b !important;
+    }
+    main .text-amber-200,
+    main .text-amber-300,
+    main .text-amber-400,
+    main .text-yellow-300 {
+        color: #92400e !important;
+    }
+    main .bg-emerald-500\/10,
+    main .bg-emerald-500\/15,
+    main .bg-emerald-500\/20 {
+        background-color: #d1fae5 !important;
+        border-color: #10b981 !important;
+    }
+    main .text-emerald-200,
+    main .text-emerald-300,
+    main .text-emerald-400,
+    main .text-green-300 {
+        color: #065f46 !important;
+    }
+    main .bg-sky-500\/10,
+    main .bg-sky-500\/15,
+    main .bg-sky-500\/20 {
+        background-color: #e0f2fe !important;
+        border-color: #0284c7 !important;
+    }
+    main .text-sky-200,
+    main .text-sky-300,
+    main .text-sky-400 {
+        color: #075985 !important;
+    }
+    main .bg-fuchsia-500\/10,
+    main .bg-fuchsia-500\/20 {
+        background-color: #fae8ff !important;
+        border-color: #d946ef !important;
+    }
+    main .text-fuchsia-200,
+    main .text-fuchsia-300 {
+        color: #701a75 !important;
+    }
+    main .bg-rose-500\/10,
+    main .bg-rose-500\/20 {
+        background-color: #ffe4e6 !important;
+        border-color: #f43f5e !important;
+    }
+    main .text-rose-200,
+    main .text-rose-300 {
+        color: #9f1239 !important;
+    }
+    @endif
+</style>
+<script>
+    document.documentElement.classList.toggle('tema-claro-taller', {{ $esTemaClaroDyn ? 'true' : 'false' }});
+</script>
 </head>
 <body class="min-h-screen flex flex-col md:flex-row">
     @include('taller_computadoras::partials.sidebar_taller')
