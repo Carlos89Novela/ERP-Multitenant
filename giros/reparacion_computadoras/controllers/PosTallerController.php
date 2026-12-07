@@ -1195,4 +1195,67 @@ class PosTallerController
             'errores' => $errores,
         ]);
     }
+
+    /**
+     * Guarda croquis base64 y archivos de evidencia fotográfica para una orden (ingreso / entrega).
+     * @return array<int, array<string, string>>
+     */
+    private static function guardarEvidenciasOrden(\Illuminate\Http\Request $request, string $folio, string $etapa): array
+    {
+        $guardadas = [];
+        $folioLimpio = preg_replace('/[^A-Za-z0-9_-]/', '_', $folio) ?: 'ORDEN';
+        $etapaLimpia = preg_replace('/[^a-z0-9_-]/', '_', strtolower($etapa)) ?: 'evidencia';
+        $dirRel = "taller/evidencias/{$folioLimpio}/{$etapaLimpia}";
+        $dirAbs = storage_path("app/public/{$dirRel}");
+
+        if (! is_dir($dirAbs)) {
+            @mkdir($dirAbs, 0775, true);
+        }
+
+        $croquisRaw = trim((string) $request->input('croquis_evidencia_b64', ''));
+        if ($croquisRaw !== '' && preg_match('/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/is', $croquisRaw, $m)) {
+            $ext = strtolower($m[1]) === 'jpeg' ? 'jpg' : strtolower($m[1]);
+            $bin = base64_decode($m[2], true);
+            if ($bin !== false && strlen($bin) > 200 && strlen($bin) < 6000000) {
+                $nombre = "croquis_{$etapaLimpia}_" . date('Ymd_His') . '_' . substr(md5(uniqid('', true)), 0, 6) . ".{$ext}";
+                if (@file_put_contents($dirAbs . DIRECTORY_SEPARATOR . $nombre, $bin) !== false) {
+                    $guardadas[] = [
+                        'tipo' => 'croquis',
+                        'etapa' => $etapaLimpia,
+                        'ruta' => "{$dirRel}/{$nombre}",
+                        'url' => '/storage/' . "{$dirRel}/{$nombre}",
+                        'fecha' => now()->format('Y-m-d H:i'),
+                    ];
+                }
+            }
+        }
+
+        foreach (['evidencias_fotos', 'evidencias_recepcion', 'evidencias_entrega'] as $campo) {
+            $archivos = $request->file($campo);
+            if (! $archivos) {
+                continue;
+            }
+            $lista = is_array($archivos) ? $archivos : [$archivos];
+            foreach ($lista as $idx => $file) {
+                if (! $file || ! $file->isValid()) {
+                    continue;
+                }
+                $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+                if (! in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
+                    $ext = 'jpg';
+                }
+                $nombre = "foto_{$etapaLimpia}_" . date('Ymd_His') . "_{$idx}_" . substr(md5(uniqid('', true)), 0, 6) . ".{$ext}";
+                $file->move($dirAbs, $nombre);
+                $guardadas[] = [
+                    'tipo' => 'foto',
+                    'etapa' => $etapaLimpia,
+                    'ruta' => "{$dirRel}/{$nombre}",
+                    'url' => '/storage/' . "{$dirRel}/{$nombre}",
+                    'fecha' => now()->format('Y-m-d H:i'),
+                ];
+            }
+        }
+
+        return $guardadas;
+    }
 }

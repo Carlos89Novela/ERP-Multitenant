@@ -243,7 +243,7 @@
             <div id="tab-panel-cotizacion" class="taller-card p-5 space-y-5">
                 <h2 class="text-base font-bold">Registrar seguimiento y cotización</h2>
 
-                <form method="POST" action="{{ route('taller.computadoras.ordenes.actualizar', $orden['folio']) }}" class="space-y-4 text-xs">
+                <form method="POST" enctype="multipart/form-data" action="{{ route('taller.computadoras.ordenes.actualizar', $orden['folio']) }}" class="space-y-4 text-xs">
                     @csrf
 
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -315,6 +315,22 @@
                     <div>
                         <label class="block mb-1 font-medium">Nota de seguimiento / bitácora</label>
                         <input type="text" name="nota_seguimiento" placeholder="Describe el avance, cotización o entrega..." class="taller-input w-full px-3 py-2">
+<div class="mt-2 p-2.5 rounded-lg border space-y-2" style="border-color: var(--taller-border); background: rgba(255,255,255,0.02);">
+    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <span class="font-semibold">Croquis de estado físico y fotos</span>
+        <div class="flex items-center gap-1.5">
+            <button type="button" onclick="setColorCroquis('#ef4444')" class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-semibold">Golpe/Roto</button>
+            <button type="button" onclick="setColorCroquis('#f59e0b')" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">Rayón</button>
+            <button type="button" onclick="limpiarCroquisEvidencia()" class="px-2 py-0.5 rounded taller-surface">Limpiar</button>
+        </div>
+    </div>
+    <canvas id="canvasCroquisEvidencia" width="440" height="150" class="w-full max-w-md rounded border bg-slate-950/60 cursor-crosshair" style="border-color: var(--taller-border);"></canvas>
+    <input type="hidden" name="croquis_evidencia_b64" id="inputCroquisEvidenciaB64">
+    <div class="text-[11px]">
+        <label class="block mb-1" style="color: var(--taller-muted);">Fotos de evidencia (opcional, múltiples)</label>
+        <input type="file" name="evidencias_fotos[]" accept="image/*" multiple class="text-[11px] w-full">
+    </div>
+</div>
                     </div>
 
                     <div class="flex justify-end">

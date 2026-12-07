@@ -647,8 +647,8 @@ function recalcularArqueo(grupo) {
                                 $cliPend = (string) ($ordPend['cliente_nombre'] ?? 'Cliente');
                                 $eqPend = (string) ($ordPend['equipo_nombre'] ?? ($ordPend['equipo'] ?? 'Equipo'));
                             @endphp
-                            <form method="POST" action="{{ route('taller.computadoras.pos.ordenes.recibir', ['folio' => $folPend]) }}"
-                                  class="orden-recibir-card taller-surface p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            <form enctype="multipart/form-data" method="POST" action="{{ route('taller.computadoras.pos.ordenes.recibir', ['folio' => $folPend]) }}"
+                                  class="orden-recibir-card taller-surface p-4 flex flex-col gap-3"
                                   data-buscar="{{ mb_strtolower($folPend . ' ' . $cliPend . ' ' . $eqPend . ' ' . ($ordPend['servicio'] ?? '')) }}">
                                 @csrf
                                 <input type="hidden" name="almacen_id" value="{{ $almacenSeleccionadoId }}">
@@ -662,10 +662,79 @@ function recalcularArqueo(grupo) {
                                     </p>
                                 </div>
                                 <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-                                    <input type="text" name="notas_recepcion" placeholder="Notas físicas..." class="taller-input px-2.5 py-1.5 text-xs w-36">
-                                    <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-90" style="background-color: var(--taller-primary);">
-                                        Recibir a taller
-                                    </button>
+                                <div class="w-full space-y-2.5 text-[11px]">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <input type="text" name="notas_recepcion" placeholder="Notas físicas..." class="taller-input px-2.5 py-1.5 text-xs flex-1 min-w-[180px]">
+                                        <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-90 shrink-0" style="background-color: var(--taller-primary);">
+                                            Recibir a taller
+                                        </button>
+                                    </div>
+
+                                    @php
+                                        $rawTipoEq = strtolower((string) (($ordPend['tipo_equipo'] ?? '') . ' ' . ($ordPend['equipo'] ?? '')));
+                                        $esEscritorioOrd = str_contains($rawTipoEq, 'escritorio') || str_contains($rawTipoEq, 'pc') || str_contains($rawTipoEq, 'cpu') || str_contains($rawTipoEq, 'gabinete');
+                                    @endphp
+
+                                    <div class="pt-2 border-t space-y-2" style="border-color: var(--taller-border);">
+                                        <div class="font-bold">Checklist y evidencia fotográfica ({{ $esEscritorioOrd ? 'Escritorio' : 'Laptop' }})</div>
+
+                                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5" id="checklist-{{ $folPend }}">
+                                            @if($esEscritorioOrd)
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="CPU / Gabinete" checked onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>CPU / Gabinete</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Monitor" checked onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Monitor</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Teclado" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Teclado</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Mouse" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Mouse</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Cable corriente" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Cable corriente</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Lectora CD/DVD" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Lectora CD/DVD</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Cable video" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Cable video</span>
+                                                </label>
+                                            @else
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Laptop / Tapas" checked onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Laptop / Tapas</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Cargador" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Cargador</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Batería" checked onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Batería</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Funda / Mochila" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Funda / Mochila</span>
+                                                </label>
+                                            @endif
+                                        </div>
+
+                                        <p id="resumenChecklist-{{ $folPend }}" class="text-[11px] font-mono text-sky-300"></p>
+
+                                        <div>
+                                            <label class="block mb-1" style="color: var(--taller-muted);">Fotografías de ingreso del equipo (múltiples)</label>
+                                            <input type="file" name="evidencias_fotos[]" id="inputFotos-{{ $folPend }}" accept="image/*" capture="environment" multiple onchange="actualizarContadorFotos('{{ $folPend }}')" class="block w-full text-xs cursor-pointer file:mr-3 file:px-3.5 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-500 file:text-white hover:file:bg-sky-400 file:cursor-pointer">
+                                        </div>
+                                    </div>
                                 </div>
                             </form>
                         @empty
@@ -1968,4 +2037,34 @@ document.addEventListener('DOMContentLoaded', function () {
 
     setTimeout(evaluarDescuentoAutomaticoPos, 150);
 });
+</script>
+
+
+<script>
+(function () {
+    window.actualizarChecklistFotos = function (folio) {
+        const cont = document.getElementById('checklist-' + folio);
+        const out = document.getElementById('resumenChecklist-' + folio);
+        if (!cont) return;
+        const checks = Array.from(cont.querySelectorAll('input[type="checkbox"]'));
+        const incluidos = checks.filter(c => c.checked).map(c => c.value);
+        const noIncluidos = checks.filter(c => !c.checked).map(c => c.value);
+        if (out) {
+            out.textContent = 'Recibe: ' + (incluidos.length ? incluidos.join(', ') : 'ninguno')
+                + (noIncluidos.length ? ' · No viene: ' + noIncluidos.join(', ') : '');
+        }
+        const form = cont.closest('form');
+        const notaInput = form ? form.querySelector('input[name="notas_recepcion"]') : null;
+        if (notaInput && out) {
+            const baseNota = (notaInput.dataset.notaBase ?? notaInput.value ?? '').split(' | Recibe:')[0];
+            notaInput.dataset.notaBase = baseNota;
+            notaInput.value = (baseNota ? baseNota + ' | ' : '') + out.textContent;
+        }
+    };
+
+    document.querySelectorAll('[id^="checklist-"]').forEach(function (el) {
+        const folio = el.id.replace('checklist-', '');
+        window.actualizarChecklistFotos(folio);
+    });
+})();
 </script>
