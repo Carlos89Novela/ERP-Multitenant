@@ -151,6 +151,128 @@
             <p class="font-semibold" style="color: var(--taller-text);">{{ $usuario->name }}</p>
             <p class="uppercase text-[10px]" style="color: var(--taller-accent);">{{ $usuario->rol_empresa }}</p>
         </div>
+            <div id="tallerEstadoServidorBox" class="mt-3 px-3 py-2 rounded-lg border transition-all duration-200" style="border-color: var(--taller-border); background-color: var(--taller-surface);">
+        <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="relative flex h-2 w-2 shrink-0">
+                    <span id="tallerEstadoServidorPing" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span id="tallerEstadoServidorDot" style="display:inline-block;width:8px;height:8px;min-width:8px;min-height:8px;border-radius:9999px;background-color:#10b981;flex-shrink:0;"></span>
+                </span>
+                <span id="tallerEstadoServidorTitulo" class="text-[11px] font-semibold tracking-tight truncate">En línea</span>
+            </div>
+            <span id="tallerEstadoServidorBadge" class="text-[10px] font-medium px-1.5 py-0.5 rounded-md border shrink-0" style="border-color: var(--taller-border); color: var(--taller-muted);">
+                Servidor central
+            </span>
+        </div>
+        <p id="tallerEstadoServidorDetalle" class="hidden text-[10px] mt-1.5 leading-tight" style="color: var(--taller-muted);"></p>
+        <button type="button" id="btnSidebarSyncOffline" class="hidden mt-2 w-full py-1 px-2 rounded-md text-[10px] font-semibold text-white transition hover:opacity-90" style="background-color: var(--taller-primary);">
+            Sincronizar ahora
+        </button>
+    </div>
+    <script>
+    (function () {
+        const PING_URL = "{{ route('taller.computadoras.ping') }}";
+        const DB_NAME = 'taller_pos_offline_db_v1';
+        const STORE_NAME = 'ventas_pendientes';
+
+        function contarPendientesOffline() {
+            return new Promise((resolve) => {
+                if (!('indexedDB' in window)) { resolve(0); return; }
+                const req = indexedDB.open(DB_NAME, 1);
+                req.onupgradeneeded = function (ev) {
+                    const db = ev.target.result;
+                    if (!db.objectStoreNames.contains(STORE_NAME)) {
+                        db.createObjectStore(STORE_NAME, { keyPath: 'folio_offline' });
+                    }
+                };
+                req.onsuccess = function (ev) {
+                    try {
+                        const db = ev.target.result;
+                        const tx = db.transaction(STORE_NAME, 'readonly');
+                        const cReq = tx.objectStore(STORE_NAME).count();
+                        cReq.onsuccess = function () { resolve(Number(cReq.result || 0)); };
+                        cReq.onerror = function () { resolve(0); };
+                    } catch (_) { resolve(0); }
+                };
+                req.onerror = function () { resolve(0); };
+            });
+        }
+
+        async function verificarEstadoServidorCentral() {
+            const box = document.getElementById('tallerEstadoServidorBox');
+            const ping = document.getElementById('tallerEstadoServidorPing');
+            const dot = document.getElementById('tallerEstadoServidorDot');
+            const titulo = document.getElementById('tallerEstadoServidorTitulo');
+            const badge = document.getElementById('tallerEstadoServidorBadge');
+            const detalle = document.getElementById('tallerEstadoServidorDetalle');
+            const btnSync = document.getElementById('btnSidebarSyncOffline');
+            if (!box || !dot || !titulo || !badge) return;
+
+            const pendientes = await contarPendientesOffline();
+            let servidorActivo = false;
+
+            if (navigator.onLine) {
+                try {
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 3500);
+                    const resp = await fetch(PING_URL + '?_=' + Date.now(), {
+                        method: 'GET',
+                        cache: 'no-store',
+                        signal: ctrl.signal,
+                        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                    });
+                    clearTimeout(timer);
+                    servidorActivo = resp.ok;
+                } catch (_) {
+                    servidorActivo = false;
+                }
+            }
+
+            if (!servidorActivo) {
+                ping.className = 'animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75';
+                dot.style.backgroundColor = '#ef4444';
+                titulo.textContent = 'Modo Offline';
+                badge.textContent = pendientes > 0 ? pendientes + ' en cola' : 'Local';
+                detalle.textContent = pendientes > 0
+                    ? pendientes + ' cobro(s) respaldado(s) localmente esperando red.'
+                    : 'Sin conexión al servidor. Respaldo local listo.';
+                detalle.classList.remove('hidden');
+                if (btnSync) btnSync.classList.add('hidden');
+            } else if (pendientes > 0) {
+                ping.className = 'animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75';
+                dot.style.backgroundColor = '#f59e0b';
+                titulo.textContent = 'Sincronizando';
+                badge.textContent = pendientes + ' pend.';
+                detalle.textContent = 'Enviando ' + pendientes + ' operación(es) al servidor central...';
+                detalle.classList.remove('hidden');
+                if (btnSync) btnSync.classList.remove('hidden');
+                if (typeof window.sincronizarColaOfflinePos === 'function') {
+                    window.sincronizarColaOfflinePos(false);
+                }
+            } else {
+                ping.className = 'hidden';
+                dot.style.backgroundColor = '#10b981';
+                titulo.textContent = 'En línea';
+                badge.textContent = 'Sincronizado';
+                detalle.classList.add('hidden');
+                if (btnSync) btnSync.classList.add('hidden');
+            }
+        }
+
+        document.getElementById('btnSidebarSyncOffline')?.addEventListener('click', function () {
+            if (typeof window.sincronizarColaOfflinePos === 'function') {
+                window.sincronizarColaOfflinePos(true).then(verificarEstadoServidorCentral);
+            } else {
+                window.location.href = "{{ route('taller.computadoras.pos') }}";
+            }
+        });
+
+        window.addEventListener('online', verificarEstadoServidorCentral);
+        window.addEventListener('offline', verificarEstadoServidorCentral);
+        verificarEstadoServidorCentral();
+        setInterval(verificarEstadoServidorCentral, 15000);
+    })();
+    </script>
         <form method="POST" action="{{ route('taller.computadoras.logout') }}">
             @csrf
             <button type="submit" class="w-full py-2 px-3 text-xs font-medium taller-surface hover:opacity-90 text-left" style="color: var(--taller-text);">
@@ -158,4 +280,4 @@
             </button>
         </form>
     </div>
-</aside>
+    </aside>

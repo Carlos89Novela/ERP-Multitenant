@@ -373,7 +373,9 @@
 
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="cerrarModalesTurno()" class="px-3 py-1.5 rounded-lg text-xs taller-surface">Cancelar</button>
-                <button type="submit" id="btnSubmitCorte" class="px-4 py-1.5 rounded-lg text-xs font-semibold text-white" style="background-color: var(--taller-primary);">
+                <button type="submit" id="btnSubmitCorte" class="px-4 py-1.5 rounded-lg text-xs font-semibold text-white" style="background-color: var(--taller-primary);">Emitir corte y ver ticket</button>
+                <a href="{{ route('taller.computadoras.reportes.cortes.csv') }}" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold taller-surface hover:opacity-90">Cortes CSV</a>
+                <a href="{{ route('taller.computadoras.reportes.cortes.pdf') }}" target="_blank" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold taller-surface hover:opacity-90">Cortes PDF</a>
                     Emitir corte y ver ticket
                 </button>
             </div>
@@ -645,8 +647,8 @@ function recalcularArqueo(grupo) {
                                 $cliPend = (string) ($ordPend['cliente_nombre'] ?? 'Cliente');
                                 $eqPend = (string) ($ordPend['equipo_nombre'] ?? ($ordPend['equipo'] ?? 'Equipo'));
                             @endphp
-                            <form method="POST" action="{{ route('taller.computadoras.pos.ordenes.recibir', ['folio' => $folPend]) }}"
-                                  class="orden-recibir-card taller-surface p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            <form enctype="multipart/form-data" method="POST" action="{{ route('taller.computadoras.pos.ordenes.recibir', ['folio' => $folPend]) }}"
+                                  class="orden-recibir-card taller-surface p-4 flex flex-col gap-3"
                                   data-buscar="{{ mb_strtolower($folPend . ' ' . $cliPend . ' ' . $eqPend . ' ' . ($ordPend['servicio'] ?? '')) }}">
                                 @csrf
                                 <input type="hidden" name="almacen_id" value="{{ $almacenSeleccionadoId }}">
@@ -660,10 +662,79 @@ function recalcularArqueo(grupo) {
                                     </p>
                                 </div>
                                 <div class="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-                                    <input type="text" name="notas_recepcion" placeholder="Notas físicas..." class="taller-input px-2.5 py-1.5 text-xs w-36">
-                                    <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-90" style="background-color: var(--taller-primary);">
-                                        Recibir a taller
-                                    </button>
+                                <div class="w-full space-y-2.5 text-[11px]">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <input type="text" name="notas_recepcion" placeholder="Notas físicas..." class="taller-input px-2.5 py-1.5 text-xs flex-1 min-w-[180px]">
+                                        <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-white hover:opacity-90 shrink-0" style="background-color: var(--taller-primary);">
+                                            Recibir a taller
+                                        </button>
+                                    </div>
+
+                                    @php
+                                        $rawTipoEq = strtolower((string) (($ordPend['tipo_equipo'] ?? '') . ' ' . ($ordPend['equipo'] ?? '')));
+                                        $esEscritorioOrd = str_contains($rawTipoEq, 'escritorio') || str_contains($rawTipoEq, 'pc') || str_contains($rawTipoEq, 'cpu') || str_contains($rawTipoEq, 'gabinete');
+                                    @endphp
+
+                                    <div class="pt-2 border-t space-y-2" style="border-color: var(--taller-border);">
+                                        <div class="font-bold">Checklist y evidencia fotográfica ({{ $esEscritorioOrd ? 'Escritorio' : 'Laptop' }})</div>
+
+                                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5" id="checklist-{{ $folPend }}">
+                                            @if($esEscritorioOrd)
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="CPU / Gabinete" checked onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>CPU / Gabinete</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Monitor" checked onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Monitor</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Teclado" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Teclado</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Mouse" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Mouse</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Cable corriente" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Cable corriente</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Lectora CD/DVD" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Lectora CD/DVD</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Cable video" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Cable video</span>
+                                                </label>
+                                            @else
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Laptop / Tapas" checked onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Laptop / Tapas</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Cargador" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Cargador</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Batería" checked onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Batería</span>
+                                                </label>
+                                                <label class="flex items-center gap-1.5 px-2 py-1 rounded bg-white/5 cursor-pointer">
+                                                    <input type="checkbox" name="checklist_recepcion[]" value="Funda / Mochila" onchange="actualizarChecklistFotos('{{ $folPend }}')">
+                                                    <span>Funda / Mochila</span>
+                                                </label>
+                                            @endif
+                                        </div>
+
+                                        <p id="resumenChecklist-{{ $folPend }}" class="text-[11px] font-mono text-sky-300"></p>
+
+                                        <div>
+                                            <label class="block mb-1" style="color: var(--taller-muted);">Fotografías de ingreso del equipo (múltiples)</label>
+                                            <input type="file" name="evidencias_fotos[]" id="inputFotos-{{ $folPend }}" accept="image/*" capture="environment" multiple onchange="actualizarContadorFotos('{{ $folPend }}')" class="block w-full text-xs cursor-pointer file:mr-3 file:px-3.5 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-500 file:text-white hover:file:bg-sky-400 file:cursor-pointer">
+                                        </div>
+                                    </div>
                                 </div>
                             </form>
                         @empty
@@ -1474,6 +1545,210 @@ document.getElementById('formCobroPos')?.addEventListener('submit', function (e)
     }
 });
 
+
+// =========================================================================
+// Cola Offline-First en IndexedDB para cobros sin conexión
+// =========================================================================
+const TALLER_POS_OFFLINE_DB = 'taller_pos_offline_db_v1';
+const TALLER_POS_OFFLINE_STORE = 'ventas_pendientes';
+const URL_SYNC_OFFLINE_POS = "{{ route('taller.computadoras.pos.sincronizar.offline') }}";
+const CSRF_TOKEN_POS_OFFLINE = "{{ csrf_token() }}";
+
+function abrirDbOfflinePos() {
+    return new Promise((resolve, reject) => {
+        if (!('indexedDB' in window)) {
+            reject(new Error('IndexedDB no disponible'));
+            return;
+        }
+        const req = indexedDB.open(TALLER_POS_OFFLINE_DB, 1);
+        req.onupgradeneeded = function (ev) {
+            const db = ev.target.result;
+            if (!db.objectStoreNames.contains(TALLER_POS_OFFLINE_STORE)) {
+                db.createObjectStore(TALLER_POS_OFFLINE_STORE, { keyPath: 'folio_offline' });
+            }
+        };
+        req.onsuccess = function (ev) { resolve(ev.target.result); };
+        req.onerror = function (ev) { reject(ev.target.error); };
+    });
+}
+
+async function encolarVentaOfflinePos(payloadVenta) {
+    const db = await abrirDbOfflinePos();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(TALLER_POS_OFFLINE_STORE, 'readwrite');
+        const store = tx.objectStore(TALLER_POS_OFFLINE_STORE);
+        store.put(payloadVenta);
+        tx.oncomplete = function () { resolve(payloadVenta); };
+        tx.onerror = function (ev) { reject(ev.target.error); };
+    });
+}
+
+async function obtenerVentasOfflinePos() {
+    const db = await abrirDbOfflinePos();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(TALLER_POS_OFFLINE_STORE, 'readonly');
+        const store = tx.objectStore(TALLER_POS_OFFLINE_STORE);
+        const req = store.getAll();
+        req.onsuccess = function () { resolve(req.result || []); };
+        req.onerror = function (ev) { reject(ev.target.error); };
+    });
+}
+
+async function eliminarVentaOfflinePos(folioOffline) {
+    const db = await abrirDbOfflinePos();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(TALLER_POS_OFFLINE_STORE, 'readwrite');
+        tx.objectStore(TALLER_POS_OFFLINE_STORE).delete(folioOffline);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function (ev) { reject(ev.target.error); };
+    });
+}
+
+let sincronizandoColaPos = false;
+
+async function renderizarBadgeColaOfflinePos() {
+    try {
+        const pendientes = await obtenerVentasOfflinePos();
+        let badge = document.getElementById('badgeColaOfflinePos');
+        if (!badge) {
+            const headerPos = document.querySelector('main');
+            if (!headerPos) return;
+            badge = document.createElement('div');
+            badge.id = 'badgeColaOfflinePos';
+            badge.className = 'fixed bottom-4 right-4 z-50 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-lg border';
+            badge.style.backgroundColor = 'var(--taller-card)';
+            badge.style.borderColor = 'var(--taller-border)';
+            badge.style.color = 'var(--taller-text)';
+            headerPos.appendChild(badge);
+        }
+        if (pendientes.length === 0 && navigator.onLine) {
+            badge.style.display = 'none';
+            return;
+        }
+        badge.style.display = 'flex';
+        const estadoRed = navigator.onLine ? 'En línea' : 'Sin conexión';
+        badge.innerHTML = '<span>' + estadoRed + ' · Pendientes offline: <strong>' + pendientes.length + '</strong></span>' +
+            (pendientes.length > 0 && navigator.onLine
+                ? '<button type="button" id="btnSyncOfflineAhora" class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white" style="background-color: var(--taller-primary);">Sincronizar</button>'
+                : '');
+        document.getElementById('btnSyncOfflineAhora')?.addEventListener('click', function () {
+            sincronizarColaOfflinePos(true);
+        });
+    } catch (_) {}
+}
+
+function imprimirComprobanteOfflinePos(ventaOffline) {
+    const w = window.open('', '_blank', 'width=380,height=600');
+    if (!w) return;
+    const filas = (ventaOffline.items || []).map(it =>
+        '<tr><td>' + (it.nombre || 'Ítem') + ' x' + (it.cantidad || 1) + '</td><td style="text-align:right;">$' + ((Number(it.precio || 0) * Number(it.cantidad || 1)).toFixed(2)) + '</td></tr>'
+    ).join('');
+    w.document.write('<!DOCTYPE html><html><head><title>' + ventaOffline.folio_offline + '</title><style>body{font-family:monospace;padding:12px;font-size:12px;}table{width:100%;border-collapse:collapse;}td{padding:4px 0;}</style></head><body>' +
+        '<h3>VENTA OFFLINE (RESPALDO LOCAL)</h3>' +
+        '<div>Folio local: <strong>' + ventaOffline.folio_offline + '</strong></div>' +
+        '<div>Cliente: ' + (ventaOffline.cliente_nombre || 'Cliente Mostrador') + '</div>' +
+        '<div>Fecha: ' + ventaOffline.creado_local_en + '</div><hr>' +
+        '<table>' + filas + '</table><hr>' +
+        '<div><strong>Total: $' + Number(ventaOffline.total_estimado || 0).toFixed(2) + '</strong></div>' +
+        '<p style="margin-top:10px;font-size:11px;">Pendiente de sincronizar con el servidor al restablecer red.</p>' +
+        '<script>window.print();<\/script></body></html>');
+    w.document.close();
+}
+
+async function sincronizarColaOfflinePos(manual = false) {
+    if (sincronizandoColaPos || !navigator.onLine) {
+        await renderizarBadgeColaOfflinePos();
+        return;
+    }
+    const pendientes = await obtenerVentasOfflinePos();
+    if (pendientes.length === 0) {
+        await renderizarBadgeColaOfflinePos();
+        return;
+    }
+
+    sincronizandoColaPos = true;
+    try {
+        const resp = await fetch(URL_SYNC_OFFLINE_POS, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': CSRF_TOKEN_POS_OFFLINE,
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify({ ventas: pendientes }),
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const foliosError = new Set((data.errores || []).map(e => e.folio_offline));
+        for (const p of pendientes) {
+            if (!foliosError.has(p.folio_offline)) {
+                await eliminarVentaOfflinePos(p.folio_offline);
+            }
+        }
+        await renderizarBadgeColaOfflinePos();
+        if ((data.sincronizadas || 0) > 0 && manual) {
+            alert('Se sincronizaron ' + data.sincronizadas + ' venta(s) offline con el servidor.');
+        }
+    } catch (_) {
+    } finally {
+        sincronizandoColaPos = false;
+    }
+}
+
+const formPosEl = document.getElementById('formCobroPos');
+if (formPosEl) {
+    formPosEl.addEventListener('submit', async function (e) {
+        recalcularTotalesPos();
+        document.getElementById('posItemsJson').value = JSON.stringify(carritoPos);
+        if (carritoPos.length === 0) {
+            e.preventDefault();
+            alert('Agrega al menos un producto o servicio al carrito.');
+            return;
+        }
+        const total = obtenerTotalActualPos();
+        const modo = document.getElementById('posModoPago')?.value || 'efectivo';
+        const m1 = parseFloat(document.getElementById('pago1Monto')?.value || '0') || 0;
+        const m2 = (modo === 'mixto_efectivo' || modo === 'mixto_digital') ? (parseFloat(document.getElementById('pago2Monto')?.value || '0') || 0) : 0;
+        if ((m1 + m2) + 0.001 < total) {
+            e.preventDefault();
+            alert('El monto cubierto ($' + (m1 + m2).toFixed(2) + ') es menor al total a cobrar ($' + total.toFixed(2) + ').');
+            return;
+        }
+
+        // Si no hay conexión, guardar en IndexedDB y emitir ticket local temporal
+        if (!navigator.onLine) {
+            e.preventDefault();
+            const fd = new FormData(formPosEl);
+            const payload = {};
+            fd.forEach((val, key) => { payload[key] = val; });
+            payload.folio_offline = 'OFFLINE-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+            payload.creado_local_en = new Date().toISOString();
+            payload.items = JSON.parse(JSON.stringify(carritoPos));
+            payload.total_estimado = total;
+
+            await encolarVentaOfflinePos(payload);
+            carritoPos.length = 0;
+            if (typeof renderizarCarritoPos === 'function') renderizarCarritoPos();
+            recalcularTotalesPos();
+            await renderizarBadgeColaOfflinePos();
+            imprimirComprobanteOfflinePos(payload);
+            alert('Sin conexión: venta guardada localmente con folio ' + payload.folio_offline + '. Se sincronizará automáticamente al volver el internet.');
+        }
+    });
+}
+
+window.addEventListener('online', function () {
+    renderizarBadgeColaOfflinePos();
+    sincronizarColaOfflinePos(false);
+});
+window.addEventListener('offline', function () {
+    renderizarBadgeColaOfflinePos();
+});
+renderizarBadgeColaOfflinePos();
+if (navigator.onLine) {
+    sincronizarColaOfflinePos(false);
+}
 cambiarModoPagoPos();
 recalcularTotalesPos();
 </script>
@@ -1762,4 +2037,34 @@ document.addEventListener('DOMContentLoaded', function () {
 
     setTimeout(evaluarDescuentoAutomaticoPos, 150);
 });
+</script>
+
+
+<script>
+(function () {
+    window.actualizarChecklistFotos = function (folio) {
+        const cont = document.getElementById('checklist-' + folio);
+        const out = document.getElementById('resumenChecklist-' + folio);
+        if (!cont) return;
+        const checks = Array.from(cont.querySelectorAll('input[type="checkbox"]'));
+        const incluidos = checks.filter(c => c.checked).map(c => c.value);
+        const noIncluidos = checks.filter(c => !c.checked).map(c => c.value);
+        if (out) {
+            out.textContent = 'Recibe: ' + (incluidos.length ? incluidos.join(', ') : 'ninguno')
+                + (noIncluidos.length ? ' · No viene: ' + noIncluidos.join(', ') : '');
+        }
+        const form = cont.closest('form');
+        const notaInput = form ? form.querySelector('input[name="notas_recepcion"]') : null;
+        if (notaInput && out) {
+            const baseNota = (notaInput.dataset.notaBase ?? notaInput.value ?? '').split(' | Recibe:')[0];
+            notaInput.dataset.notaBase = baseNota;
+            notaInput.value = (baseNota ? baseNota + ' | ' : '') + out.textContent;
+        }
+    };
+
+    document.querySelectorAll('[id^="checklist-"]').forEach(function (el) {
+        const folio = el.id.replace('checklist-', '');
+        window.actualizarChecklistFotos(folio);
+    });
+})();
 </script>

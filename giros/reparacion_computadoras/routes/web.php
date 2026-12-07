@@ -34,6 +34,7 @@ require_once __DIR__ . '/../controllers/LoginTallerController.php';
 require_once __DIR__ . '/../controllers/DashboardTallerController.php';
 require_once __DIR__ . '/../controllers/OrdenesTallerController.php';
 require_once __DIR__ . '/../controllers/PosTallerController.php';
+require_once __DIR__ . '/../controllers/ReportesTallerController.php';
 require_once __DIR__ . '/../controllers/FacturacionTallerController.php';
 require_once __DIR__ . '/../controllers/CambioPasswordTemporalTallerController.php';
 require_once __DIR__ . '/../controllers/CorreosSucursalTallerController.php';
@@ -65,6 +66,7 @@ use Giros\ReparacionComputadoras\Controllers\InventarioTallerController;
 use Giros\ReparacionComputadoras\Controllers\LoginTallerController;
 use Giros\ReparacionComputadoras\Controllers\OrdenesTallerController;
 use Giros\ReparacionComputadoras\Controllers\PosTallerController;
+use Giros\ReparacionComputadoras\Controllers\ReportesTallerController;
 use Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController;
 use Giros\ReparacionComputadoras\Controllers\FacturacionTallerController;
 use Giros\ReparacionComputadoras\Controllers\PublicaTallerController;
@@ -102,6 +104,9 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
             ->name('taller.computadoras.pos');
         Route::post('/pos', [PosTallerController::class, 'store'])
             ->name('taller.computadoras.pos.store');
+Route::post('/pos/sincronizar-offline', [PosTallerController::class, 'sincronizarOffline'])
+    ->name('taller.computadoras.pos.sincronizar.offline');
+Route::get('/ping-servidor', fn () => response()->json(['ok' => true, 'ts' => now()->toIso8601String()]))->name('taller.computadoras.ping');
         Route::post('/pos/ordenes/{folio}/recibir', [PosTallerController::class, 'recibirOrden'])
             ->name('taller.computadoras.pos.ordenes.recibir');
         Route::get('/pos/ticket/{ventaId}/termico', [PosTallerController::class, 'ticketTermico'])
@@ -264,3 +269,8 @@ Route::middleware('web')->prefix('giros/reparacion-computadoras')->group(functio
     Route::get('/facturacion/comprobante/{uuid}', [FacturacionTallerController::class, 'verComprobante'])
         ->name('taller.computadoras.facturacion.comprobante');
 });
+
+Route::get('/reportes/cortes.csv', [ReportesTallerController::class, 'cortesCsv'])->name('taller.computadoras.reportes.cortes.csv');
+Route::get('/reportes/cortes.pdf', [ReportesTallerController::class, 'cortesPdf'])->name('taller.computadoras.reportes.cortes.pdf');
+Route::get('/reportes/kardex.csv', [ReportesTallerController::class, 'kardexCsv'])->name('taller.computadoras.reportes.kardex.csv');
+Route::get('/reportes/kardex.pdf', [ReportesTallerController::class, 'kardexPdf'])->name('taller.computadoras.reportes.kardex.pdf');

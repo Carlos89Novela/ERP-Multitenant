@@ -507,7 +507,7 @@ class ClienteTallerController extends Controller
             $ahora = now()->format('Y-m-d H:i');
 
             $registroOrden = [
-            'sucursal_id' => $request->filled('sucursal_id') ? (int) $request->input('sucursal_id') : ($this->obtenerSucursalesPortal($empresaId)[0]['id'] ?? null),
+            'sucursal_id' => request()->filled('sucursal_id') ? (int) request()->input('sucursal_id') : ($this->obtenerSucursalesPortal($empresaId)[0]['id'] ?? null),
                 'folio' => $folioGenerado,
                 'cliente_id' => (int) $cliente->id,
                 'cliente_nombre' => (string) $cliente->nombre,

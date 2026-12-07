@@ -88,3 +88,54 @@ Artisan::command('taller:importar-json-bd {--empresa=}', function (?string $empr
 })->purpose('Factura automáticamente al Público en General las ventas del taller no facturadas tras 3 días.');
 
 \Illuminate\Support\Facades\Schedule::command('taller:facturar-publico-general')->dailyAt('23:55');
+
+\Illuminate\Support\Facades\Artisan::command('taller:cerrar-turnos-vencidos {--empresa=} {--almacen=}', function (?string $empresa = null, ?string $almacen = null) {
+    require_once base_path('giros/reparacion_computadoras/controllers/TurnosCajaTallerController.php');
+
+    $almacenId = ($almacen !== null && $almacen !== '') ? (int) $almacen : null;
+
+    if ($empresa !== null && $empresa !== '') {
+        \Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController::cerrarTurnosVencidosEnAutomatico(
+            (int) $empresa,
+            $almacenId
+        );
+        $this->info("Revisión de turnos vencidos completada para empresa {$empresa}.");
+        return 0;
+    }
+
+    $empresasIds = [];
+    try {
+        $schema = \Illuminate\Support\Facades\Schema::connection('taller_rep_runtime');
+        if ($schema->hasTable('turnos_caja_taller')) {
+            $empresasIds = \Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController::dbTaller()
+                ->table('turnos_caja_taller')
+                ->where('estado', 'abierto')
+                ->distinct()
+                ->pluck('empresa_id')
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn ($id) => $id > 0)
+                ->values()
+                ->all();
+        }
+    } catch (\Throwable) {
+        $empresasIds = [];
+    }
+
+    if (empty($empresasIds)) {
+        $empresasIds = [1];
+    }
+
+    foreach ($empresasIds as $empId) {
+        \Giros\ReparacionComputadoras\Controllers\TurnosCajaTallerController::cerrarTurnosVencidosEnAutomatico(
+            $empId,
+            $almacenId
+        );
+    }
+
+    $this->info('Revisión de turnos vencidos completada para empresas: ' . implode(', ', $empresasIds));
+    return 0;
+})->purpose('Cierra automáticamente los turnos de caja vencidos sin conteo y genera su corte Z.');
+
+\Illuminate\Support\Facades\Schedule::command('taller:cerrar-turnos-vencidos')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();

@@ -1134,4 +1134,128 @@ class PosTallerController
             'turnoLabel' => $turnoLabel,
         ]);
     }
+
+    public function sincronizarOffline(Request $request, SalidasYConsumosTallerService $salidasService)
+    {
+        $ventas = $request->input('ventas', []);
+        if (! is_array($ventas) || count($ventas) === 0) {
+            return response()->json([
+                'ok' => true,
+                'sincronizadas' => 0,
+                'errores' => [],
+            ]);
+        }
+
+        $sincronizadas = 0;
+        $errores = [];
+
+        foreach ($ventas as $idx => $payload) {
+            if (! is_array($payload)) {
+                $errores[] = ['indice' => $idx, 'error' => 'Estructura de venta inválida'];
+                continue;
+            }
+
+            $folioOffline = (string) ($payload['folio_offline'] ?? ('OFFLINE-' . ($idx + 1)));
+            $notaOriginal = trim((string) ($payload['notas'] ?? ''));
+            $payload['notas'] = trim($notaOriginal . ' [Sincronizada desde modo offline: ' . $folioOffline . ']');
+            if (empty($payload['items_json']) && isset($payload['items']) && is_array($payload['items'])) {
+                $payload['items_json'] = json_encode($payload['items'], JSON_UNESCAPED_UNICODE);
+            }
+
+            try {
+                $subRequest = Request::create(
+                    $request->getUri(),
+                    'POST',
+                    $payload,
+                    $request->cookies->all(),
+                    [],
+                    $request->server->all()
+                );
+                $subRequest->setLaravelSession($request->session());
+                $subRequest->attributes->set('usuario_taller', $request->attributes->get('usuario_taller'));
+
+                $this->store($subRequest, $salidasService);
+                $sincronizadas++;
+            } catch (\Illuminate\Validation\ValidationException $ve) {
+                $errores[] = [
+                    'folio_offline' => $folioOffline,
+                    'error' => collect($ve->errors())->flatten()->implode(' | '),
+                ];
+            } catch (\Throwable $th) {
+                $errores[] = [
+                    'folio_offline' => $folioOffline,
+                    'error' => $th->getMessage(),
+                ];
+            }
+        }
+
+        return response()->json([
+            'ok' => count($errores) === 0,
+            'sincronizadas' => $sincronizadas,
+            'errores' => $errores,
+        ]);
+    }
+
+    /**
+     * Guarda croquis base64 y archivos de evidencia fotográfica para una orden (ingreso / entrega).
+     * @return array<int, array<string, string>>
+     */
+    private static function guardarEvidenciasOrden(\Illuminate\Http\Request $request, string $folio, string $etapa): array
+    {
+        $guardadas = [];
+        $folioLimpio = preg_replace('/[^A-Za-z0-9_-]/', '_', $folio) ?: 'ORDEN';
+        $etapaLimpia = preg_replace('/[^a-z0-9_-]/', '_', strtolower($etapa)) ?: 'evidencia';
+        $dirRel = "taller/evidencias/{$folioLimpio}/{$etapaLimpia}";
+        $dirAbs = storage_path("app/public/{$dirRel}");
+
+        if (! is_dir($dirAbs)) {
+            @mkdir($dirAbs, 0775, true);
+        }
+
+        $croquisRaw = trim((string) $request->input('croquis_evidencia_b64', ''));
+        if ($croquisRaw !== '' && preg_match('/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/is', $croquisRaw, $m)) {
+            $ext = strtolower($m[1]) === 'jpeg' ? 'jpg' : strtolower($m[1]);
+            $bin = base64_decode($m[2], true);
+            if ($bin !== false && strlen($bin) > 200 && strlen($bin) < 6000000) {
+                $nombre = "croquis_{$etapaLimpia}_" . date('Ymd_His') . '_' . substr(md5(uniqid('', true)), 0, 6) . ".{$ext}";
+                if (@file_put_contents($dirAbs . DIRECTORY_SEPARATOR . $nombre, $bin) !== false) {
+                    $guardadas[] = [
+                        'tipo' => 'croquis',
+                        'etapa' => $etapaLimpia,
+                        'ruta' => "{$dirRel}/{$nombre}",
+                        'url' => '/storage/' . "{$dirRel}/{$nombre}",
+                        'fecha' => now()->format('Y-m-d H:i'),
+                    ];
+                }
+            }
+        }
+
+        foreach (['evidencias_fotos', 'evidencias_recepcion', 'evidencias_entrega'] as $campo) {
+            $archivos = $request->file($campo);
+            if (! $archivos) {
+                continue;
+            }
+            $lista = is_array($archivos) ? $archivos : [$archivos];
+            foreach ($lista as $idx => $file) {
+                if (! $file || ! $file->isValid()) {
+                    continue;
+                }
+                $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+                if (! in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
+                    $ext = 'jpg';
+                }
+                $nombre = "foto_{$etapaLimpia}_" . date('Ymd_His') . "_{$idx}_" . substr(md5(uniqid('', true)), 0, 6) . ".{$ext}";
+                $file->move($dirAbs, $nombre);
+                $guardadas[] = [
+                    'tipo' => 'foto',
+                    'etapa' => $etapaLimpia,
+                    'ruta' => "{$dirRel}/{$nombre}",
+                    'url' => '/storage/' . "{$dirRel}/{$nombre}",
+                    'fecha' => now()->format('Y-m-d H:i'),
+                ];
+            }
+        }
+
+        return $guardadas;
+    }
 }

@@ -628,8 +628,52 @@ class FacturacionTallerController extends Controller
                 if ($venta && ! empty($venta->factura_id)) {
                     $facturaOrigen = (clone $qFac)->where('id', (int) $venta->factura_id)->first();
                 }
+                if (! $facturaOrigen && $venta) {
+                    $facturaOrigen = (clone $qFac)->where('venta_pos_id', (int) $venta->id)->first();
+                }
                 if (! $facturaOrigen) {
                     $facturaOrigen = (clone $qFac)->where('folio_venta', $folioVenta)->first();
+                }
+                if (! $facturaOrigen && $venta) {
+                    $candidatasGlobales = (clone $qFac)
+                        ->where(function ($q) {
+                            $q->where('canal', 'global_diaria')
+                                ->orWhere('folio_factura', 'like', 'FGL-%')
+                                ->orWhere('folio_venta', 'like', 'GLOBAL-%');
+                        })
+                        ->when(! empty($venta->sucursal_id), function ($q) use ($venta) {
+                            $q->where('sucursal_id', (int) $venta->sucursal_id);
+                        })
+                        ->orderByDesc('id')
+                        ->limit(25)
+                        ->get();
+
+                    foreach ($candidatasGlobales as $fg) {
+                        $conceptosRaw = (string) ($fg->conceptos_json ?? '');
+                        $matchVenta = false;
+                        if ($conceptosRaw !== '') {
+                            $decoded = json_decode($conceptosRaw, true);
+                            if (is_array($decoded)) {
+                                foreach ($decoded as $c) {
+                                    if (! is_array($c)) {
+                                        continue;
+                                    }
+                                    if ((int) ($c['venta_pos_id'] ?? 0) === (int) $venta->id) {
+                                        $matchVenta = true;
+                                        break;
+                                    }
+                                    if (str_contains((string) ($c['descripcion'] ?? ''), $folioVenta)) {
+                                        $matchVenta = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if ($matchVenta) {
+                            $facturaOrigen = $fg;
+                            break;
+                        }
+                    }
                 }
             }
 
@@ -734,6 +778,125 @@ class FacturacionTallerController extends Controller
      * todas las ventas completadas que hayan cumplido 3 días naturales sin facturarse
      * (por ejemplo, si hubo 10 ventas y 3 se facturaron, al final del día 3 factura las 7 restantes).
      */
+
+    /**
+     * Emite una Factura Global Diaria (CFDI 4.0 Público en General XAXX010101000)
+     * consolidando las ventas completadas y no facturadas de la fecha y sucursal indicadas.
+     */
+    public static function emitirFacturaGlobalDiaria(int $empresaId = 1, ?int $sucursalId = null, ?string $fecha = null): ?object
+    {
+        $conn = static::conexion();
+        $schema = Schema::connection('taller_rep_db');
+        if (! $schema->hasTable('ventas_pos_taller') || ! $schema->hasTable('facturas_taller')) {
+            return null;
+        }
+
+        $fechaObj = $fecha ? \Illuminate\Support\Carbon::parse($fecha) : now();
+        $fechaStr = $fechaObj->toDateString();
+
+        return DB::connection('taller_rep_db')->transaction(function () use ($conn, $schema, $empresaId, $sucursalId, $fechaObj, $fechaStr) {
+            $qVentas = $conn->table('ventas_pos_taller as v')
+                ->leftJoin('facturas_taller as f', function ($join) {
+                    $join->on('f.venta_pos_id', '=', 'v.id')
+                        ->where('f.estado', '=', 'emitida');
+                })
+                ->whereNull('f.id')
+                ->where(function ($q) {
+                    $q->whereNull('v.factura_id')->orWhere('v.factura_id', 0);
+                })
+                ->where('v.empresa_id', $empresaId)
+                ->where('v.estado', 'completada')
+                ->where('v.total', '>', 0)
+                ->whereDate(\Illuminate\Support\Facades\DB::raw('COALESCE(v.vendido_at, v.created_at)'), '=', $fechaStr);
+
+            if ($sucursalId) {
+                $qVentas->where('v.sucursal_id', $sucursalId);
+            }
+
+            $ventas = $qVentas->select('v.*')->orderBy('v.id')->lockForUpdate()->get();
+            if ($ventas->isEmpty()) {
+                return null;
+            }
+
+            $totalGlobal = round((float) $ventas->sum(fn ($v) => (float) ($v->total ?? 0)), 2);
+            if ($totalGlobal <= 0) {
+                return null;
+            }
+
+            $subtotalGlobal = round($totalGlobal / 1.16, 2);
+            $ivaGlobal = round($totalGlobal - $subtotalGlobal, 2);
+
+            $cpSucursal = '00000';
+            if ($sucursalId && $schema->hasTable('sucursales_taller')) {
+                $suc = $conn->table('sucursales_taller')->where('id', $sucursalId)->first();
+                if ($suc && ! empty($suc->codigo_postal)) {
+                    $cpSucursal = trim((string) $suc->codigo_postal);
+                }
+            }
+
+            $consecutivo = (int) $conn->table('facturas_taller')
+                ->where('empresa_id', $empresaId)
+                ->count() + 1;
+
+            $folioGlobal = 'FGL-' . $fechaObj->format('Ymd') . '-' . str_pad((string) $consecutivo, 4, '0', STR_PAD_LEFT);
+            $uuidFiscal = (string) Str::uuid();
+            $primeraVenta = $ventas->first();
+
+            $conceptosGlobal = $ventas->map(function ($v) {
+                return [
+                    'descripcion' => 'Venta de mostrador folio ' . ($v->folio ?? $v->id) . ' (Público en General)',
+                    'cantidad' => 1,
+                    'precio_unitario' => round((float) ($v->total ?? 0), 2),
+                    'importe' => round((float) ($v->total ?? 0), 2),
+                    'venta_pos_id' => (int) $v->id,
+                ];
+            })->values()->all();
+
+            $mesCfdi = $fechaObj->format('m');
+            $anioCfdi = $fechaObj->format('Y');
+
+            $facturaId = $conn->table('facturas_taller')->insertGetId([
+                'empresa_id' => $empresaId,
+                'sucursal_id' => $sucursalId ?? ($primeraVenta->sucursal_id ?? null),
+                'venta_pos_id' => (int) $primeraVenta->id,
+                'folio_factura' => $folioGlobal,
+                'folio_venta' => 'GLOBAL-' . $fechaObj->format('Ymd'),
+                'orden_folio' => null,
+                'token_autofactura' => Str::random(40),
+                'canal' => 'global_diaria',
+                'rfc' => 'XAXX010101000',
+                'razon_social' => 'PÚBLICO EN GENERAL',
+                'codigo_postal' => $cpSucursal,
+                'regimen_fiscal' => '616',
+                'uso_cfdi' => 'S01',
+                'correo' => null,
+                'metodo_pago_sat' => 'PUE',
+                'forma_pago_sat' => static::mapearFormaPagoSat($primeraVenta->metodo_pago ?? 'efectivo'),
+                'subtotal' => $subtotalGlobal,
+                'iva' => $ivaGlobal,
+                'total' => $totalGlobal,
+                'uuid_fiscal' => $uuidFiscal,
+                'estado' => 'emitida',
+                'conceptos_json' => json_encode($conceptosGlobal, JSON_UNESCAPED_UNICODE),
+                'observaciones' => "Factura Global Diaria CFDI 4.0 (Periodicidad 04 - Diaria, Mes {$mesCfdi}, Año {$anioCfdi}) con " . $ventas->count() . ' venta(s) del ' . $fechaStr . '.',
+                'emitida_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $ventaIds = $ventas->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $conn->table('ventas_pos_taller')
+                ->whereIn('id', $ventaIds)
+                ->update([
+                    'requiere_factura' => 1,
+                    'factura_id' => $facturaId,
+                    'updated_at' => now(),
+                ]);
+
+            return $conn->table('facturas_taller')->where('id', $facturaId)->first();
+        });
+    }
+
     public static function facturarPendientesPublicoGeneralTresDias(?int $empresaId = null): int
     {
         $conn = static::conexion();
