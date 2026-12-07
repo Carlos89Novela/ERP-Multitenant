@@ -1134,4 +1134,65 @@ class PosTallerController
             'turnoLabel' => $turnoLabel,
         ]);
     }
+
+    public function sincronizarOffline(Request $request, SalidasYConsumosTallerService $salidasService)
+    {
+        $ventas = $request->input('ventas', []);
+        if (! is_array($ventas) || count($ventas) === 0) {
+            return response()->json([
+                'ok' => true,
+                'sincronizadas' => 0,
+                'errores' => [],
+            ]);
+        }
+
+        $sincronizadas = 0;
+        $errores = [];
+
+        foreach ($ventas as $idx => $payload) {
+            if (! is_array($payload)) {
+                $errores[] = ['indice' => $idx, 'error' => 'Estructura de venta inválida'];
+                continue;
+            }
+
+            $folioOffline = (string) ($payload['folio_offline'] ?? ('OFFLINE-' . ($idx + 1)));
+            $notaOriginal = trim((string) ($payload['notas'] ?? ''));
+            $payload['notas'] = trim($notaOriginal . ' [Sincronizada desde modo offline: ' . $folioOffline . ']');
+            if (empty($payload['items_json']) && isset($payload['items']) && is_array($payload['items'])) {
+                $payload['items_json'] = json_encode($payload['items'], JSON_UNESCAPED_UNICODE);
+            }
+
+            try {
+                $subRequest = Request::create(
+                    $request->getUri(),
+                    'POST',
+                    $payload,
+                    $request->cookies->all(),
+                    [],
+                    $request->server->all()
+                );
+                $subRequest->setLaravelSession($request->session());
+                $subRequest->attributes->set('usuario_taller', $request->attributes->get('usuario_taller'));
+
+                $this->store($subRequest, $salidasService);
+                $sincronizadas++;
+            } catch (\Illuminate\Validation\ValidationException $ve) {
+                $errores[] = [
+                    'folio_offline' => $folioOffline,
+                    'error' => collect($ve->errors())->flatten()->implode(' | '),
+                ];
+            } catch (\Throwable $th) {
+                $errores[] = [
+                    'folio_offline' => $folioOffline,
+                    'error' => $th->getMessage(),
+                ];
+            }
+        }
+
+        return response()->json([
+            'ok' => count($errores) === 0,
+            'sincronizadas' => $sincronizadas,
+            'errores' => $errores,
+        ]);
+    }
 }
