@@ -532,7 +532,7 @@ class OrdenesTallerController extends Controller
         $usuario = $request->attributes->get('usuario_taller');
 
         if (! $this->rolPermitido($usuario->rol_empresa ?? '')) {
-            return back()->with('error', 'No tienes permiso para actualizar órdenes.');
+            return ['tipo' => 'error', 'mensaje' => 'No tienes permiso para actualizar órdenes.'];
         }
 
         $datos = $request->validate([
@@ -554,7 +554,7 @@ class OrdenesTallerController extends Controller
         $schema = Schema::connection(self::CONEXION_GIRO);
 
         if (! $schema->hasTable($tablaOrdenes)) {
-            return back()->with('error', 'No existe la tabla de órdenes en la base de datos del giro.');
+            return ['tipo' => 'error', 'mensaje' => 'No existe la tabla de órdenes en la base de datos del giro.'];
         }
 
         $equipoTrabajo = $this->obtenerEquipoTrabajo($empresaId);
@@ -628,7 +628,9 @@ class OrdenesTallerController extends Controller
                             'asignado_a_id' => $ord['asignado_a_id'],
                             'asignado_a_nombre' => $ord['asignado_a_nombre'],
                             'asignado_a_rol' => $ord['asignado_a_rol'],
-                            'actualizado_en' => $ord['actualizado_en'],
+                            'evidencias_entrega' => json_encode($ord['evidencias_entrega'] ?? [], JSON_UNESCAPED_UNICODE),
+                'evidencias_fotos' => json_encode($ord['evidencias_fotos'] ?? [], JSON_UNESCAPED_UNICODE),
+                'actualizado_en' => $ord['actualizado_en'],
                             'historial' => json_encode($ord['historial'], JSON_UNESCAPED_UNICODE),
                             'updated_at' => now(),
                         ], $columnasValidas);
@@ -661,6 +663,24 @@ class OrdenesTallerController extends Controller
                 : ($ord['costo_estimado'] ?? null);
 
             $esListo = str_contains($estadoNuevoNorm, 'listo') || str_contains($estadoNuevoNorm, 'lista');
+        if ($esListo && ! str_contains($estadoActualNorm, 'listo') && ! str_contains($estadoActualNorm, 'lista')) {
+                        $fotosNuevas = static::contarFotosSubidasEnRequest($request);
+            $folioLimpioVal = preg_replace('/[^A-Za-z0-9_-]/', '_', $folio) ?: 'orden';
+            $dirVal = storage_path("app/giros/reparacion_computadoras/evidencias/{$folioLimpioVal}");
+            $fotosPreviasCount = 0;
+            if (is_dir($dirVal)) {
+                $itVal = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dirVal, \RecursiveDirectoryIterator::SKIP_DOTS));
+                foreach ($itVal as $fVal) {
+                    if ($fVal->isFile() && preg_match('/\.(jpe?g|png|webp|gif)$/i', $fVal->getFilename())) {
+                        $fotosPreviasCount++;
+                    }
+                }
+            }
+            $totalFotosDisponibles = $fotosPreviasCount + $fotosNuevas;
+            if ($totalFotosDisponibles < 4) {
+                return back()->with('error', 'Debes contar con al menos 4 fotografías de evidencia antes de pasarlo a "Listo para entrega" (guardadas: ' . $fotosPreviasCount . ', nuevas en este envío: ' . $fotosNuevas . ').');
+            }
+        }
             $esEntregado = ! $esListo && str_contains($estadoNuevoNorm, 'entreg');
             $esCancelada = str_contains($estadoNuevoNorm, 'cancel');
             $esReparacion = str_contains($estadoNuevoNorm, 'repar');
@@ -738,7 +758,8 @@ class OrdenesTallerController extends Controller
             $cambioCosto = $this->costoCambio($ord['costo_estimado'] ?? null, $costoNuevo);
             $cambioRev = mb_strtolower($revActual) !== $revNuevaNorm || (string) ($ord['observacion_revision_cotizacion'] ?? '') !== $obsRevNueva;
 
-            $sugeridosSel = array_values(array_unique(array_filter(array_map('trim', (array) ($datos['servicios_sugeridos'] ?? [])))));
+            $rawSrvInput = $request->has('servicios_sugeridos') ? $request->input('servicios_sugeridos', []) : ($datos['servicios_sugeridos'] ?? []);
+            $sugeridosSel = array_values(array_unique(array_filter(array_map('trim', (array) $rawSrvInput))));
             $sugeridosPrev = array_values(array_unique(array_filter(array_map('trim', (array) ($ord['servicios_sugeridos'] ?? [])))));
 
             $motivosRaw = is_array($datos['motivos_servicios_sugeridos'] ?? null) ? $datos['motivos_servicios_sugeridos'] : [];
@@ -792,6 +813,14 @@ class OrdenesTallerController extends Controller
                 $cambioCosto = true;
             }
 
+            if (! empty($sugeridosSel) && ($sugeridosSel !== $sugeridosPrev || empty($ord['cotizacion_items']))) {
+                $cambioSugeridos = true;
+                $huboCambios = true;
+            }
+            if (! empty($articulosLimpios) && $articulosLimpios !== $articulosPrev) {
+                $huboCambios = true;
+            }
+
             if ($cambioSugeridos) {
                 $ord['servicios_sugeridos'] = $sugeridosSel;
                 $ord['motivos_servicios_sugeridos'] = $motivosLimpios;
@@ -817,6 +846,12 @@ class OrdenesTallerController extends Controller
                     $resumenSrv[] = $mDet !== '' ? "{$srvLabel} [Motivo: {$mDet}]" : $srvLabel;
                 }
                 $partesHistorial[] = 'Servicios sugeridos: ' . (! empty($resumenSrv) ? implode(' | ', $resumenSrv) : 'ninguno');
+                $huboCambios = true;
+            }
+
+            $fotosSubidasCount = static::contarFotosSubidasEnRequest($request);
+            $tieneCroquisB64 = trim((string) $request->input('croquis_evidencia_b64', '')) !== '';
+            if ($fotosSubidasCount > 0 || $tieneCroquisB64) {
                 $huboCambios = true;
             }
 
@@ -984,6 +1019,20 @@ class OrdenesTallerController extends Controller
                 'fecha' => $ahora,
             ];
 
+            $evidenciasGuardadasHoy = static::guardarEvidenciasOrden($request, $folio, $estadoNuevo);
+            $evPrevEntrega = is_array($ord['evidencias_entrega'] ?? null) ? $ord['evidencias_entrega'] : [];
+            $evPrevFotos = is_array($ord['evidencias_fotos'] ?? null) ? $ord['evidencias_fotos'] : [];
+            if (! empty($evidenciasGuardadasHoy)) {
+                foreach ($evidenciasGuardadasHoy as $evItem) {
+                    $evPrevEntrega[] = $evItem;
+                    $evPrevFotos[] = $evItem;
+                }
+                $ord['evidencias_entrega'] = $evPrevEntrega;
+                $ord['evidencias_fotos'] = $evPrevFotos;
+                $partesHistorial[] = 'Evidencias adjuntas: ' . count($evidenciasGuardadasHoy);
+                $huboCambios = true;
+            }
+
             $camposGuardar = [
                 'estado' => $ord['estado'],
                 'asignado_a_id' => $ord['asignado_a_id'],
@@ -1006,6 +1055,8 @@ class OrdenesTallerController extends Controller
                 'bitacora_orden' => json_encode($ord['bitacora_orden'], JSON_UNESCAPED_UNICODE),
                 'bitacora_equipo' => json_encode($ord['bitacora_equipo'], JSON_UNESCAPED_UNICODE),
                 'historial' => json_encode($ord['historial'], JSON_UNESCAPED_UNICODE),
+                'evidencias_entrega' => json_encode($ord['evidencias_entrega'] ?? [], JSON_UNESCAPED_UNICODE),
+                'evidencias_fotos' => json_encode($ord['evidencias_fotos'] ?? [], JSON_UNESCAPED_UNICODE),
                 'actualizado_en' => $ord['actualizado_en'],
                 'updated_at' => now(),
             ];
@@ -1163,8 +1214,8 @@ class OrdenesTallerController extends Controller
         $guardadas = [];
         $folioLimpio = preg_replace('/[^A-Za-z0-9_-]/', '_', $folio) ?: 'ORDEN';
         $etapaLimpia = preg_replace('/[^a-z0-9_-]/', '_', strtolower($etapa)) ?: 'evidencia';
-        $dirRel = "taller/evidencias/{$folioLimpio}/{$etapaLimpia}";
-        $dirAbs = storage_path("app/public/{$dirRel}");
+        $dirRel = "giros/reparacion_computadoras/evidencias/{$folioLimpio}/{$etapaLimpia}";
+        $dirAbs = storage_path("app/{$dirRel}");
 
         if (! is_dir($dirAbs)) {
             @mkdir($dirAbs, 0775, true);
@@ -1181,7 +1232,7 @@ class OrdenesTallerController extends Controller
                         'tipo' => 'croquis',
                         'etapa' => $etapaLimpia,
                         'ruta' => "{$dirRel}/{$nombre}",
-                        'url' => '/storage/' . "{$dirRel}/{$nombre}",
+                        'url' => '/giros/reparacion-computadoras/evidencias/' . "{$folioLimpio}/{$etapaLimpia}/{$nombre}",
                         'fecha' => now()->format('Y-m-d H:i'),
                     ];
                 }
@@ -1208,12 +1259,55 @@ class OrdenesTallerController extends Controller
                     'tipo' => 'foto',
                     'etapa' => $etapaLimpia,
                     'ruta' => "{$dirRel}/{$nombre}",
-                    'url' => '/storage/' . "{$dirRel}/{$nombre}",
+                    'url' => '/giros/reparacion-computadoras/evidencias/' . "{$folioLimpio}/{$etapaLimpia}/{$nombre}",
                     'fecha' => now()->format('Y-m-d H:i'),
                 ];
             }
         }
 
         return $guardadas;
+    }
+
+    private static function guardarFirmaConformidad(\Illuminate\Http\Request $request, string $folio, string $etapa, string $campoInput): ?string
+    {
+        $raw = trim((string) $request->input($campoInput, ''));
+        if ($raw === '' || ! preg_match('/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/is', $raw, $m)) {
+            return null;
+        }
+        $ext = strtolower($m[1]) === 'jpeg' ? 'jpg' : strtolower($m[1]);
+        $bin = base64_decode($m[2], true);
+        if ($bin === false || strlen($bin) < 300 || strlen($bin) > 4000000) {
+            return null;
+        }
+        $folioLimpio = preg_replace('/[^A-Za-z0-9_-]/', '_', $folio) ?: 'ORDEN';
+        $etapaLimpia = preg_replace('/[^a-z0-9_-]/', '_', strtolower($etapa)) ?: 'conformidad';
+        $dirRel = "giros/reparacion_computadoras/evidencias/{$folioLimpio}/{$etapaLimpia}";
+        $dirAbs = storage_path("app/{$dirRel}");
+        if (! is_dir($dirAbs)) {
+            @mkdir($dirAbs, 0775, true);
+        }
+        $nombre = "firma_{$etapaLimpia}_" . date('Ymd_His') . '_' . substr(md5(uniqid('', true)), 0, 6) . ".{$ext}";
+        if (@file_put_contents($dirAbs . DIRECTORY_SEPARATOR . $nombre, $bin) !== false) {
+            return '/giros/reparacion-computadoras/evidencias/' . "{$folioLimpio}/{$etapaLimpia}/{$nombre}";
+        }
+        return null;
+    }
+
+    private static function contarFotosSubidasEnRequest(\Illuminate\Http\Request $request): int
+    {
+        $total = 0;
+        foreach (['evidencias_fotos', 'evidencias_recepcion', 'evidencias_entrega'] as $campo) {
+            $archivos = $request->file($campo);
+            if (! $archivos) {
+                continue;
+            }
+            $lista = is_array($archivos) ? $archivos : [$archivos];
+            foreach ($lista as $f) {
+                if ($f && $f->isValid()) {
+                    $total++;
+                }
+            }
+        }
+        return $total;
     }
 }
