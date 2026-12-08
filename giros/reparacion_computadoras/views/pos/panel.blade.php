@@ -734,6 +734,16 @@ function recalcularArqueo(grupo) {
                                             <label class="block mb-1" style="color: var(--taller-muted);">Fotografías de ingreso del equipo (múltiples)</label>
                                             <input type="file" name="evidencias_fotos[]" id="inputFotos-{{ $folPend }}" accept="image/*" capture="environment" multiple onchange="actualizarContadorFotos('{{ $folPend }}')" class="block w-full text-xs cursor-pointer file:mr-3 file:px-3.5 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-500 file:text-white hover:file:bg-sky-400 file:cursor-pointer">
                                         </div>
+                                            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                                <span class="text-[10px]" style="color: var(--taller-muted);">La firma del cliente se recaba en físico sobre la hoja impresa (incluye fotos y checklist).</span>
+                                                <button type="button" onclick="imprimirHojaRecepcionConFotos('{{ $folPend }}', @json($cliPend), @json($eqPend), @json($ordPend['serie'] ?? ''), @json($ordPend['falla'] ?? $ordPend['servicio'] ?? ''))" class="px-3 py-1 rounded-lg bg-sky-500/20 text-sky-300 font-semibold text-xs hover:bg-sky-500/30">
+                                                    Imprimir hoja de recepción
+                                                </button>
+                                            </div>
+                                            </div>
+                                                <canvas id="firmaRecepcion-{{ $folPend }}" width="460" height="105" class="w-full max-w-md rounded border bg-slate-950 cursor-crosshair" style="border-color: var(--taller-border);"></canvas>
+                                                <p class="text-[10px]" style="color: var(--taller-muted);">Al firmar, el cliente declara conformidad con los accesorios marcados y estado físico reportado al ingresar.</p>
+                                            </div>
                                     </div>
                                 </div>
                             </form>
@@ -883,6 +893,7 @@ function recalcularArqueo(grupo) {
                                             style="background-color: var(--taller-primary);">
                                         Cobrar y entregar
                                     </button>
+                                    <button type="button" onclick="abrirHojaConformidadPos('{{ $folLista }}')" class="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-semibold hover:bg-amber-500/30">Hoja de conformidad</button>
                                 </div>
                             </div>
                         @empty
@@ -2067,4 +2078,309 @@ document.addEventListener('DOMContentLoaded', function () {
         window.actualizarChecklistFotos(folio);
     });
 })();
+</script>
+
+<script>
+(function () {
+    function iniciarFirmaPad(canvasId, inputId) {
+        const canvas = document.getElementById(canvasId);
+        const input = document.getElementById(inputId);
+        if (!canvas || !input || canvas.dataset.initFirma === '1') return;
+        canvas.dataset.initFirma = '1';
+        const ctx = canvas.getContext('2d');
+        let dibujando = false;
+
+        function pt(ev) {
+            const r = canvas.getBoundingClientRect();
+            const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+            const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+            return {
+                x: ((cx - r.left) / r.width) * canvas.width,
+                y: ((cy - r.top) / r.height) * canvas.height
+            };
+        }
+
+        canvas.addEventListener('pointerdown', function (ev) {
+            dibujando = true;
+            const p = pt(ev);
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 2.5;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+        });
+
+        canvas.addEventListener('pointermove', function (ev) {
+            if (!dibujando) return;
+            const p = pt(ev);
+            ctx.lineTo(p.x, p.y);
+            ctx.stroke();
+        });
+
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (evt) {
+            canvas.addEventListener(evt, function () {
+                if (!dibujando) return;
+                dibujando = false;
+                input.value = canvas.toDataURL('image/png');
+            });
+        });
+    }
+
+    window.limpiarFirmaPad = function (canvasId, inputId) {
+        const canvas = document.getElementById(canvasId);
+        const input = document.getElementById(inputId);
+        if (!canvas) return;
+        canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+        if (input) input.value = '';
+    };
+
+        window.imprimirHojaConformidad = function (folio, cliente, equipo, serie, falla, tipoDoc) {
+        const resumenEl = document.getElementById('resumenChecklist-' + folio);
+        const checklistTxt = resumenEl ? resumenEl.textContent : '';
+        const form = resumenEl ? resumenEl.closest('form') : null;
+        const notasTxt = form ? (form.querySelector('input[name="notas_recepcion"]')?.value || '') : '';
+        const firmaCanvas = document.getElementById(tipoDoc === 'entrega' ? 'firmaEntregaPad' : ('firmaRecepcion-' + folio));
+        const firmaImg = firmaCanvas ? firmaCanvas.toDataURL('image/png') : '';
+        const titulo = tipoDoc === 'entrega' ? 'HOJA DE CONFORMIDAD DE ENTREGA DE EQUIPO' : 'HOJA DE CONFORMIDAD DE RECEPCIÓN DE EQUIPO';
+
+        const htmlDoc = '<!doctype html><html><head><meta charset="utf-8"><title>' + titulo + ' - ' + folio + '</title>'
+            + '<style>body{font-family:Arial,sans-serif;padding:24px;color:#111}h2{margin:0 0 12px}p{margin:6px 0;font-size:13px}.box{border:1px solid #ccc;padding:12px;border-radius:6px;margin-top:12px}img{max-height:120px;border:1px solid #ddd}</style></head><body>'
+            + '<h2>' + titulo + '</h2>'
+            + '<p><strong>Folio:</strong> ' + folio + ' &nbsp;|&nbsp; <strong>Fecha:</strong> ' + new Date().toLocaleString() + '</p>'
+            + '<p><strong>Cliente:</strong> ' + (cliente || 'Cliente') + '</p>'
+            + '<p><strong>Equipo:</strong> ' + (equipo || '') + (serie ? ' (Serie: ' + serie + ')' : '') + '</p>'
+            + '<p><strong>Falla / Servicio:</strong> ' + (falla || '') + '</p>'
+            + (checklistTxt ? '<div class="box"><strong>Checklist / Accesorios:</strong><br>' + checklistTxt + '</div>' : '')
+            + (notasTxt ? '<div class="box"><strong>Observaciones físicas:</strong><br>' + notasTxt + '</div>' : '')
+            + '<div class="box"><strong>Firma de conformidad del cliente:</strong><br>'
+            + (firmaImg ? '<img src="' + firmaImg + '" alt="Firma"><br>' : '')
+            + '<small>Acepto de conformidad las condiciones físicas del equipo y componentes registrados.</small></div>'
+            + '</body></html>';
+
+        const w = window.open('', '_blank', 'width=800,height=660');
+        if (w && w.document) {
+            w.document.open();
+            w.document.write(htmlDoc);
+            w.document.close();
+            w.focus();
+            setTimeout(function () { try { w.print(); } catch (e) {} }, 250);
+            return;
+        }
+
+        // Respaldo si el navegador bloquea ventanas emergentes
+        let iframe = document.getElementById('iframeImpresionConformidad');
+        if (!iframe) {
+            iframe = document.createElement('iframe');
+            iframe.id = 'iframeImpresionConformidad';
+            iframe.style.position = 'fixed';
+            iframe.style.right = '0';
+            iframe.style.bottom = '0';
+            iframe.style.width = '0';
+            iframe.style.height = '0';
+            iframe.style.border = '0';
+            document.body.appendChild(iframe);
+        }
+        const idoc = iframe.contentWindow || iframe.contentDocument;
+        const docTarget = idoc.document || idoc;
+        docTarget.open();
+        docTarget.write(htmlDoc);
+        docTarget.close();
+        setTimeout(function () {
+            try {
+                (iframe.contentWindow || window).focus();
+                (iframe.contentWindow || window).print();
+            } catch (e) {}
+        }, 250);
+    };
+
+    document.querySelectorAll('canvas[id^="firmaRecepcion-"]').forEach(function (c) {
+        const folio = c.id.replace('firmaRecepcion-', '');
+        iniciarFirmaPad(c.id, 'inputFirmaRecepcion-' + folio);
+    });
+    iniciarFirmaPad('firmaEntregaPad', 'inputFirmaEntregaB64');
+})();
+</script>
+
+
+<div id="modalHojaConformidadPos" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.75);overflow-y:auto;padding:24px;">
+    <div id="contenidoHojaConformidadPos" style="background:#ffffff;color:#0f172a;border-radius:12px;max-width:920px;width:100%;margin:auto;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,0.45);font-family:Inter,system-ui,sans-serif;">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border-bottom:1px solid #cbd5e1;padding-bottom:14px;margin-bottom:18px;">
+            <div>
+                <h2 style="margin:0;font-size:20px;font-weight:700;color:#0f172a;">Hoja de Conformidad de Entrega — Taller de Cómputo</h2>
+                <p id="hcFolioEstado" style="margin:4px 0 0;font-size:12px;color:#475569;"></p>
+            </div>
+            <div style="display:flex;gap:8px;" class="no-print">
+                <button type="button" onclick="window.print()" style="padding:7px 14px;border-radius:8px;border:0;background:#0f172a;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;">
+                    Imprimir / Guardar PDF
+                </button>
+                <button type="button" onclick="cerrarHojaConformidadPos()" style="padding:7px 14px;border-radius:8px;border:1px solid #cbd5e1;background:#f1f5f9;color:#0f172a;font-size:12px;font-weight:600;cursor:pointer;">
+                    Cerrar
+                </button>
+            </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-bottom:18px;">
+            <div style="border:1px solid #cbd5e1;border-radius:10px;padding:12px;background:#f8fafc;">
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#475569;margin-bottom:4px;">Datos del Cliente</div>
+                <div id="hcClienteNombre" style="font-size:14px;font-weight:700;color:#0f172a;"></div>
+                <div id="hcClienteContacto" style="font-size:12px;color:#334155;margin-top:2px;"></div>
+            </div>
+            <div style="border:1px solid #cbd5e1;border-radius:10px;padding:12px;background:#f8fafc;">
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#475569;margin-bottom:4px;">Detalle del Equipo y Servicio</div>
+                <div id="hcEquipoDetalle" style="font-size:14px;font-weight:700;color:#0f172a;"></div>
+                <div id="hcDiagnostico" style="font-size:12px;color:#334155;margin-top:2px;"></div>
+            </div>
+        </div>
+
+        <div style="margin-bottom:18px;">
+            <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#0f172a;margin-bottom:8px;">Imágenes de cómo llegó el equipo (Recepción)</div>
+            <div id="hcFotosLlegada" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;"></div>
+        </div>
+
+        <div style="margin-bottom:20px;">
+            <div style="font-size:12px;font-weight:700;text-transform:uppercase;color:#0f172a;margin-bottom:8px;">Imágenes después de la reparación (Entrega)</div>
+            <div id="hcFotosReparacion" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;"></div>
+        </div>
+
+        <div style="border-top:1px solid #cbd5e1;padding-top:16px;margin-top:14px;color:#0f172a;">
+            <p style="margin:0 0 18px;font-size:12px;color:#334155;">Recibo el equipo descrito en buen estado y conforme con el servicio realizado.</p>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:32px;padding-top:18px;">
+                <div style="text-align:center;">
+                    <div style="border-bottom:1.5px solid #0f172a;height:42px;margin-bottom:6px;"></div>
+                    <div id="hcFirmaClienteNombre" style="font-size:12px;font-weight:700;color:#0f172a;">Firma de conformidad del cliente</div>
+                    <div style="font-size:11px;color:#475569;">Nombre y firma de conformidad</div>
+                </div>
+                <div style="text-align:center;">
+                    <div style="border-bottom:1.5px solid #0f172a;height:42px;margin-bottom:6px;"></div>
+                    <div style="font-size:12px;font-weight:700;color:#0f172a;">Entrega en mostrador / taller</div>
+                    <div style="font-size:11px;color:#475569;">Nombre y firma de quien entrega</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+@media print {
+    body > *:not(#modalHojaConformidadPos) { display: none !important; }
+    #modalHojaConformidadPos {
+        display: block !important;
+        position: static !important;
+        background: #ffffff !important;
+        padding: 0 !important;
+    }
+    #contenidoHojaConformidadPos {
+        box-shadow: none !important;
+        max-width: 100% !important;
+        width: 100% !important;
+        padding: 8px !important;
+    }
+    .no-print { display: none !important; }
+}
+</style>
+
+<script>
+window.ordenesConformidadPos = @json($ordenesListasParaEntrega ?? []);
+@php
+    $evidPorFolio = [];
+    $dirBaseEvidPos = storage_path('app/giros/reparacion_computadoras/evidencias');
+    if (is_dir($dirBaseEvidPos)) {
+        $itEvPos = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dirBaseEvidPos, \RecursiveDirectoryIterator::SKIP_DOTS));
+        foreach ($itEvPos as $fEvPos) {
+            if ($fEvPos->isFile() && preg_match('/\.(jpe?g|png|webp|gif)$/i', $fEvPos->getFilename())) {
+                $etapaDirPos = basename(dirname($fEvPos->getPathname()));
+                $folioDirPos = basename(dirname(dirname($fEvPos->getPathname())));
+                $urlPos = '/giros/reparacion-computadoras/evidencias/' . rawurlencode($folioDirPos) . '/' . rawurlencode($etapaDirPos) . '/' . rawurlencode($fEvPos->getFilename());
+                $evidPorFolio[$folioDirPos][] = ['etapa' => strtolower($etapaDirPos), 'url' => $urlPos];
+            }
+        }
+    }
+@endphp
+window.evidenciasDiscoPorFolio = @json($evidPorFolio);
+
+window.abrirHojaConformidadPos = function (folio) {
+    const ord = (window.ordenesConformidadPos || []).find(o => String(o.folio || '') === String(folio || '')) || { folio: folio };
+    const modal = document.getElementById('modalHojaConformidadPos');
+    if (!modal) return;
+
+    const folioLimpio = String(ord.folio || folio || '').replace(/[^A-Za-z0-9_-]/g, '_');
+    const clienteNombre = ord.cliente_nombre || ord.cliente || 'Cliente Mostrador';
+    const clienteTel = ord.cliente_telefono || ord.telefono || '';
+    const equipoTxt = [ord.tipo_equipo, ord.marca, ord.modelo, ord.serie ? ('S/N: ' + ord.serie) : ''].filter(Boolean).join(' · ') || (ord.equipo_nombre || ord.equipo || 'Equipo de cómputo');
+    const diagTxt = ord.diagnostico || ord.falla_reportada || ord.observaciones || 'Servicio de taller completado.';
+
+    document.getElementById('hcFolioEstado').textContent = 'Folio: ' + (ord.folio || folio) + ' · Estado: ' + (ord.estado || 'Listo para entrega');
+    document.getElementById('hcClienteNombre').textContent = 'Cliente: ' + clienteNombre;
+    document.getElementById('hcClienteContacto').textContent = clienteTel ? ('Teléfono: ' + clienteTel) : 'Cliente de mostrador';
+    document.getElementById('hcEquipoDetalle').textContent = equipoTxt;
+    document.getElementById('hcDiagnostico').textContent = 'Diagnóstico / servicio: ' + diagTxt;
+    document.getElementById('hcFirmaClienteNombre').textContent = 'Firma de conformidad — ' + clienteNombre;
+
+    const extraerUrls = (fuente) => {
+        if (!fuente) return [];
+        let arr = fuente;
+        if (typeof arr === 'string') {
+            try { arr = JSON.parse(arr); } catch (e) { arr = [arr]; }
+        }
+        if (!Array.isArray(arr)) return [];
+        return arr.map(item => {
+            let u = typeof item === 'string' ? item : (item && (item.url || item.ruta || item.path || ''));
+            if (!u || typeof u !== 'string') return '';
+            u = u.trim();
+            if (!u.startsWith('/')) u = '/' + u;
+            return u.replace(/^\/storage\/taller\/evidencias\//i, '/giros/reparacion-computadoras/evidencias/');
+        }).filter(Boolean);
+    };
+
+    const discoItems = (window.evidenciasDiscoPorFolio && window.evidenciasDiscoPorFolio[folioLimpio]) ? window.evidenciasDiscoPorFolio[folioLimpio] : [];
+    const discoLlegada = discoItems.filter(x => x.etapa.includes('recep') || x.etapa.includes('ingres') || x.etapa.includes('llegad')).map(x => x.url);
+    const discoReparacion = discoItems.filter(x => !discoLlegada.includes(x.url)).map(x => x.url);
+
+    const llegadaUrls = [...extraerUrls(ord.evidencias_recepcion), ...extraerUrls(ord.fotos_recepcion), ...discoLlegada]
+        .filter((u, i, a) => a.indexOf(u) === i && !String(u).includes('/entrega/'));
+    const reparacionUrls = [...extraerUrls(ord.evidencias_entrega), ...extraerUrls(ord.evidencias_fotos), ...extraerUrls(ord.fotos_entrega), ...discoReparacion]
+        .filter((u, i, a) => a.indexOf(u) === i);
+
+    const pintarGrid = (elId, urls, vacioMsg) => {
+        const cont = document.getElementById(elId);
+        if (!cont) return;
+        cont.innerHTML = '';
+        if (!urls.length) {
+            cont.innerHTML = '<div style="grid-column:1/-1;font-size:12px;color:#475569;font-style:italic;">' + vacioMsg + '</div>';
+            return;
+        }
+        urls.forEach((src, i) => {
+            const wrap = document.createElement('div');
+            wrap.style.cssText = 'border:1px solid #cbd5e1;border-radius:8px;padding:6px;background:#ffffff;';
+            const img = document.createElement('img');
+            img.src = src;
+            img.alt = 'Evidencia ' + (i + 1);
+            img.style.cssText = 'width:100%;height:125px;object-fit:cover;border-radius:6px;display:block;';
+            wrap.appendChild(img);
+            cont.appendChild(wrap);
+        });
+    };
+
+    pintarGrid('hcFotosLlegada', llegadaUrls, 'Sin fotografías de recepción registradas.');
+    pintarGrid('hcFotosReparacion', reparacionUrls, 'Sin fotografías posteriores a la reparación registradas.');
+
+    modal.style.display = 'block';
+    const imgs = Array.from(modal.querySelectorAll('img'));
+    const esperas = imgs.map(img => new Promise(resolve => {
+        if (img.complete && img.naturalWidth > 0) return resolve();
+        img.addEventListener('load', () => resolve(), { once: true });
+        img.addEventListener('error', () => resolve(), { once: true });
+        setTimeout(resolve, 1200);
+    }));
+    Promise.all(esperas).then(() => {
+        setTimeout(() => {
+            try { window.print(); } catch (e) {}
+        }, 150);
+    });
+};
+
+window.cerrarHojaConformidadPos = function () {
+    const modal = document.getElementById('modalHojaConformidadPos');
+    if (modal) modal.style.display = 'none';
+};
 </script>

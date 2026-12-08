@@ -168,6 +168,18 @@ Route::get('/ping-servidor', fn () => response()->json(['ok' => true, 'ts' => no
             ->name('taller.computadoras.inventario.existencias');
 
         // Cierre de sesión y cambio de contraseña temporal
+        
+    Route::get('/evidencias/{folio}/{etapa}/{archivo}', function (string $folio, string $etapa, string $archivo) {
+        $folioLimpio = preg_replace('/[^A-Za-z0-9_-]/', '_', $folio) ?: 'orden';
+        $etapaLimpia = preg_replace('/[^a-z0-9_-]/', '_', strtolower($etapa)) ?: 'evidencia';
+        $archivoLimpio = basename($archivo);
+        $abs = storage_path("app/giros/reparacion_computadoras/evidencias/{$folioLimpio}/{$etapaLimpia}/{$archivoLimpio}");
+        if (! is_file($abs)) {
+            abort(404);
+        }
+        return response()->file($abs);
+    })->where('archivo', '[^/]+')->name('taller.computadoras.evidencias.ver');
+
         Route::post('/logout', [LoginTallerController::class, 'logout'])
             ->name('taller.computadoras.logout');
         Route::get('/logout', [LoginTallerController::class, 'logout']);

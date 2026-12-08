@@ -249,7 +249,7 @@
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
                             <label class="block mb-1 font-medium">Estado de la orden</label>
-                            <select name="estado" class="taller-input w-full px-3 py-2">
+                            <select name="estado" id="selectEstadoOrden" onchange="actualizarSeccionesPorEstado()" class="taller-input w-full px-3 py-2" id="selectEstadoOrden" onchange="actualizarSeccionesPorEstado()">
                                 @foreach(($estadosDisponibles ?? ['Recepción', 'Diagnóstico', 'En reparación', 'Listo para entrega', 'Entregada']) as $estOpt)
                                     <option value="{{ $estOpt }}" @selected(($orden['estado'] ?? '') === $estOpt)>{{ $estOpt }}</option>
                                 @endforeach
@@ -284,8 +284,66 @@
                     </div>
 
                     @if(!empty($productosInventario))
-                        <details id="acordeonArticulosInv" class="taller-surface p-3.5 space-y-3">
-                            <summary class="cursor-pointer font-semibold text-xs">Artículos / refacciones del inventario sugeridos</summary>
+
+                                    <div id="wrapSrvCat" style="display:none;">
+                    <details id="bloqueServiciosSugeridosCat" class="p-4 rounded-xl" open style="background: rgba(255,255,255,0.02); border: 1px solid var(--taller-border);">
+                        <summary class="text-xs font-semibold uppercase tracking-wider cursor-pointer" style="color: var(--taller-muted);">
+                            Servicios sugeridos por categoría (se suman al costo estimado)
+                        </summary>
+                        <div class="mt-3 space-y-2">
+                            @php
+                                $categoriasSugeridas = [
+                                    'Sistema y Software' => [
+                                        'Formateo e instalación limpia de SO (0.00)',
+                                        'Optimización de rendimiento y eliminación de malware (0.00)',
+                                        'Activación/configuración de drivers y utilidades (0.00)',
+                                    ],
+                                    'Limpieza y Mantenimiento' => [
+                                        'Limpieza interna profunda y cambio de pasta térmica (0.00)',
+                                        'Mantenimiento preventivo de ventilación y bisagras (0.00)',
+                                    ],
+                                    'Hardware y Diagnóstico' => [
+                                        'Diagnóstico avanzado a nivel componente (0.00)',
+                                        'Instalación / clonación de SSD o ampliación de RAM (0.00)',
+                                        'Revisión de centro de carga / batería / pantalla (0.00)',
+                                    ],
+                                    'Respaldo y Recuperación' => [
+                                        'Respaldo seguro de información de usuario (0.00)',
+                                        'Recuperación básica de archivos (0.00)',
+                                    ],
+                                ];
+                                $sugActuales = is_array($orden['servicios_sugeridos'] ?? null) ? $orden['servicios_sugeridos'] : [];
+                                $motivosActuales = is_array($orden['motivos_servicios_sugeridos'] ?? null) ? $orden['motivos_servicios_sugeridos'] : [];
+                            @endphp
+                            @foreach($categoriasSugeridas as $catNombre => $itemsCat)
+                                <details class="rounded-lg px-3 py-2" style="background: rgba(0,0,0,0.2); border: 1px solid var(--taller-border);">
+                                    <summary class="text-xs font-medium cursor-pointer flex items-center justify-between">
+                                        <span>{{ $catNombre }}</span>
+                                        <span class="text-[11px]" style="color: var(--taller-muted);">{{ count($itemsCat) }} servicios</span>
+                                    </summary>
+                                    <div class="mt-2 space-y-2 pt-2" style="border-top: 1px solid var(--taller-border);">
+                                        @foreach($itemsCat as $srvLbl)
+                                            @php
+                                                $checked = in_array($srvLbl, $sugActuales, true);
+                                                preg_match('/\($([0-9]+(?:\.[0-9]{1,2})?)\)/', $srvLbl, $mSrv);
+                                                $precioSrv = isset($mSrv[1]) ? (float) $mSrv[1] : 0;
+                                            @endphp
+                                            <div class="space-y-1">
+                                                <label class="flex items-center gap-2 text-xs cursor-pointer">
+                                                    <input type="checkbox" name="servicios_sugeridos[]" value="{{ $srvLbl }}" data-precio="{{ $precioSrv }}" class="srv-sugerido-chk rounded" {{ $checked ? 'checked' : '' }}>
+                                                    <span>{{ $srvLbl }}</span>
+                                                </label>
+                                                <input type="text" name="motivos_servicios[{{ $srvLbl }}]" value="{{ $motivosActuales[$srvLbl] ?? '' }}" placeholder="Motivo / justificación para el cliente (opcional)" class="w-full px-2.5 py-1.5 taller-input text-[11px]">
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                </details>
+                            @endforeach
+                        </div>
+                    </details>
+                </div>
+                    <details id="acordeonArticulosInv" class="taller-surface p-3.5 space-y-3" style="display:none;"
+                            <summary class="cursor-pointer font-semibold text-xs"Artículos / refacciones del inventario sugeridos</summary>
                             <input type="text" id="filtroArticulosInv" oninput="filtrarArticulosInvOrden()" placeholder="Buscar refacción o categoría..." class="taller-input w-full px-3 py-1.5 text-xs">
                             <div class="space-y-2 max-h-64 overflow-y-auto pr-1">
                                 @foreach($productosInventario as $prodInv)
@@ -315,22 +373,112 @@
                     <div>
                         <label class="block mb-1 font-medium">Nota de seguimiento / bitácora</label>
                         <input type="text" name="nota_seguimiento" placeholder="Describe el avance, cotización o entrega..." class="taller-input w-full px-3 py-2">
-<div class="mt-2 p-2.5 rounded-lg border space-y-2" style="border-color: var(--taller-border); background: rgba(255,255,255,0.02);">
-    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span class="font-semibold">Croquis de estado físico y fotos</span>
-        <div class="flex items-center gap-1.5">
-            <button type="button" onclick="setColorCroquis('#ef4444')" class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-semibold">Golpe/Roto</button>
-            <button type="button" onclick="setColorCroquis('#f59e0b')" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold">Rayón</button>
-            <button type="button" onclick="limpiarCroquisEvidencia()" class="px-2 py-0.5 rounded taller-surface">Limpiar</button>
+<div id="wrapEvidEntrega"><div id="bloqueEvidenciaEntrega" class="p-3 rounded-lg border space-y-2.5 text-xs" style="border-color: var(--taller-border); background: rgba(255,255,255,0.02);" id="bloqueEvidenciaEntrega">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="font-semibold">Evidencia fotográfica al terminar (mín. 4 fotos para "Listo para entrega")</span>
+        <button type="button" onclick="imprimirDocumentoEntregaDetallado()" class="px-3 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 font-semibold text-xs hover:bg-emerald-500/30">
+            Imprimir documento de entrega
+        </button>
+    </div>
+    <input type="file" name="evidencias_fotos[]" id="inputFotosDetalleOrden" onchange="renderizarMiniaturasEvidencia(this)" accept="image/*" capture="environment" multiple class="block w-full text-xs cursor-pointer file:mr-3 file:px-3 file:py-1 rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sky-500 file:text-white hover:file:bg-sky-400">
+@php
+    $folioActual = (string) ($orden['folio'] ?? '');
+    $folioLimpioVista = preg_replace('/[^A-Za-z0-9_-]/', '_', $folioActual) ?: 'orden';
+    $fotosGuardadasVista = [];
+    foreach (['evidencias_entrega', 'evidencias_fotos', 'evidencias_recepcion', 'evidencias'] as $campoEv) {
+        $rawEv = $orden[$campoEv] ?? [];
+        if (is_string($rawEv)) {
+            $decEv = json_decode($rawEv, true);
+            $rawEv = is_array($decEv) ? $decEv : [];
+        }
+        if (is_array($rawEv)) {
+            foreach ($rawEv as $evItem) {
+                if (is_string($evItem) && $evItem !== '') {
+                    $fotosGuardadasVista[] = $evItem;
+                } elseif (is_array($evItem)) {
+                    $u = (string) ($evItem['url'] ?? $evItem['ruta'] ?? $evItem['path'] ?? '');
+                    if ($u !== '') {
+                        $fotosGuardadasVista[] = $u;
+                    }
+                }
+            }
+        }
+    }
+    $dirEvidDisco = storage_path("app/giros/reparacion_computadoras/evidencias/{$folioLimpioVista}");
+    if (is_dir($dirEvidDisco)) {
+        $itEv = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dirEvidDisco, RecursiveDirectoryIterator::SKIP_DOTS));
+        foreach ($itEv as $fEv) {
+            if ($fEv->isFile() && preg_match('/\.(jpe?g|png|webp|gif)$/i', $fEv->getFilename())) {
+                $etapaCarpeta = basename(dirname($fEv->getPathname()));
+                $fotosGuardadasVista[] = '/giros/reparacion-computadoras/evidencias/' . $folioLimpioVista . '/' . $etapaCarpeta . '/' . $fEv->getFilename();
+            }
+        }
+    }
+    $fotosGuardadasVista = array_values(array_unique($fotosGuardadasVista));
+@endphp
+@php
+    $folioActual = (string) ($orden['folio'] ?? '');
+    $folioLimpioVista = preg_replace('/[^A-Za-z0-9_-]/', '_', $folioActual) ?: 'orden';
+    $fotosGuardadasVista = [];
+    foreach (['evidencias_entrega', 'evidencias_fotos', 'evidencias_recepcion', 'evidencias'] as $campoEv) {
+        $rawEv = $orden[$campoEv] ?? [];
+        if (is_string($rawEv)) {
+            $decEv = json_decode($rawEv, true);
+            $rawEv = is_array($decEv) ? $decEv : [];
+        }
+        if (is_array($rawEv)) {
+            foreach ($rawEv as $evItem) {
+                if (is_string($evItem) && $evItem !== '') {
+                    $fotosGuardadasVista[] = $evItem;
+                } elseif (is_array($evItem)) {
+                    $u = (string) ($evItem['url'] ?? $evItem['ruta'] ?? $evItem['path'] ?? '');
+                    if ($u !== '') {
+                        $fotosGuardadasVista[] = $u;
+                    }
+                }
+            }
+        }
+    }
+    $dirEvidDisco = storage_path("app/giros/reparacion_computadoras/evidencias/{$folioLimpioVista}");
+    if (is_dir($dirEvidDisco)) {
+        $itEv = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dirEvidDisco, RecursiveDirectoryIterator::SKIP_DOTS));
+        foreach ($itEv as $fEv) {
+            if ($fEv->isFile() && preg_match('/\.(jpe?g|png|webp|gif)$/i', $fEv->getFilename())) {
+                $etapaCarpeta = basename(dirname($fEv->getPathname()));
+                $fotosGuardadasVista[] = '/giros/reparacion-computadoras/evidencias/' . $folioLimpioVista . '/' . $etapaCarpeta . '/' . $fEv->getFilename();
+            }
+        }
+    }
+    $fotosGuardadasVista = array_values(array_unique($fotosGuardadasVista));
+@endphp
+<div id="previewFotosEvidencia" class="mt-2 space-y-2" style="display:none;">
+    <p id="contadorFotosEvidencia" class="text-[11px] font-medium" style="color: var(--taller-muted);"></p>
+    <div id="gridMiniaturasEvidencia" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+</div>
+@if(!empty($fotosGuardadasVista))
+    <div class="mt-2 space-y-1.5">
+        <p class="text-[11px] font-medium" style="color: var(--taller-muted);">Evidencias guardadas en la orden ({{ count($fotosGuardadasVista) }}):</p>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            @foreach($fotosGuardadasVista as $idxFg => $urlFg)
+                <div class="rounded-lg overflow-hidden border p-1 space-y-1" style="border-color: var(--taller-border); background: rgba(0,0,0,0.25);">
+                    <img src="{{ $urlFg }}" alt="Evidencia {{ $idxFg + 1 }}" style="width:100%;height:88px;object-fit:cover;border-radius:6px;display:block;">
+                    <p class="text-[10px] truncate" style="color: var(--taller-muted);">{{ basename($urlFg) }}</p>
+                </div>
+            @endforeach
         </div>
     </div>
-    <canvas id="canvasCroquisEvidencia" width="440" height="150" class="w-full max-w-md rounded border bg-slate-950/60 cursor-crosshair" style="border-color: var(--taller-border);"></canvas>
-    <input type="hidden" name="croquis_evidencia_b64" id="inputCroquisEvidenciaB64">
-    <div class="text-[11px]">
-        <label class="block mb-1" style="color: var(--taller-muted);">Fotos de evidencia (opcional, múltiples)</label>
-        <input type="file" name="evidencias_fotos[]" accept="image/*" multiple class="text-[11px] w-full">
+@endif
+
+<div>
+        <label class="block mb-1 text-[11px]" style="color: var(--taller-muted);">Accesorios o programas instalados / entregados (para constancia de entrega)</label>
+        <input type="text" id="detalleAccesoriosProgramas" name="accesorios_programas_entrega" placeholder="Ej. Cargador original, Office, antivirus, SSD, cable..." class="taller-input w-full px-3 py-1.5 text-xs">
     </div>
-</div>
+    <p class="text-[10px]" style="color: var(--taller-muted);">Al entregar en mostrador, imprime este documento con el detalle del servicio, accesorios/programas y fotos para firma física del cliente.</p>
+</div></div>
+
+    </div></div>
+
+    </div>
                     </div>
 
                     <div class="flex justify-end">
@@ -449,3 +597,90 @@
     </script>
 </body>
 </html>
+<script>
+(function () {
+    function iniciarFirmaPad(canvasId, inputId) {
+        const canvas = document.getElementById(canvasId);
+        const input = document.getElementById(inputId);
+        if (!canvas || !input || canvas.dataset.initFirma === '1') return;
+        canvas.dataset.initFirma = '1';
+        const ctx = canvas.getContext('2d');
+        let dibujando = false;
+
+        function pt(ev) {
+            const r = canvas.getBoundingClientRect();
+            const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+            const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+            return {
+                x: ((cx - r.left) / r.width) * canvas.width,
+                y: ((cy - r.top) / r.height) * canvas.height
+            };
+        }
+
+        canvas.addEventListener('pointerdown', function (ev) {
+            dibujando = true;
+            const p = pt(ev);
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 2.5;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+        });
+
+        canvas.addEventListener('pointermove', function (ev) {
+            if (!dibujando) return;
+            const p = pt(ev);
+            ctx.lineTo(p.x, p.y);
+            ctx.stroke();
+        });
+
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (evt) {
+            canvas.addEventListener(evt, function () {
+                if (!dibujando) return;
+                dibujando = false;
+                input.value = canvas.toDataURL('image/png');
+            });
+        });
+    }
+
+    window.limpiarFirmaPad = function (canvasId, inputId) {
+        const canvas = document.getElementById(canvasId);
+        const input = document.getElementById(inputId);
+        if (!canvas) return;
+        canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+        if (input) input.value = '';
+    };
+
+    window.imprimirHojaConformidad = function (folio, cliente, equipo, serie, falla, tipoDoc) {
+        const resumenEl = document.getElementById('resumenChecklist-' + folio);
+        const checklistTxt = resumenEl ? resumenEl.textContent : '';
+        const form = resumenEl ? resumenEl.closest('form') : null;
+        const notasTxt = form ? (form.querySelector('input[name="notas_recepcion"]')?.value || '') : '';
+        const firmaCanvas = document.getElementById(tipoDoc === 'entrega' ? 'firmaEntregaPad' : ('firmaRecepcion-' + folio));
+        const firmaImg = firmaCanvas ? firmaCanvas.toDataURL('image/png') : '';
+        const titulo = tipoDoc === 'entrega' ? 'HOJA DE CONFORMIDAD DE ENTREGA DE EQUIPO' : 'HOJA DE CONFORMIDAD DE RECEPCIÓN DE EQUIPO';
+
+        const w = window.open('', '_blank', 'width=760,height=640');
+        if (!w) return;
+        w.document.write('<html><head><title>' + titulo + ' - ' + folio + '</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#111}h2{margin:0 0 12px}p{margin:6px 0;font-size:13px}.box{border:1px solid #ccc;padding:12px;border-radius:6px;margin-top:12px}img{max-height:110px;border:1px solid #ddd}</style></head><body>');
+        w.document.write('<h2>' + titulo + '</h2>');
+        w.document.write('<p><strong>Folio:</strong> ' + folio + ' &nbsp;|&nbsp; <strong>Fecha:</strong> ' + new Date().toLocaleString() + '</p>');
+        w.document.write('<p><strong>Cliente:</strong> ' + (cliente || 'Cliente') + '</p>');
+        w.document.write('<p><strong>Equipo:</strong> ' + (equipo || '') + (serie ? ' (Serie: ' + serie + ')' : '') + '</p>');
+        w.document.write('<p><strong>Falla / Servicio:</strong> ' + (falla || '') + '</p>');
+        if (checklistTxt) w.document.write('<div class="box"><strong>Checklist / Accesorios:</strong><br>' + checklistTxt + '</div>');
+        if (notasTxt) w.document.write('<div class="box"><strong>Observaciones físicas:</strong><br>' + notasTxt + '</div>');
+        w.document.write('<div class="box"><strong>Firma de conformidad del cliente:</strong><br>');
+        if (firmaImg) w.document.write('<img src="' + firmaImg + '" alt="Firma">');
+        w.document.write('<br><small>Acepto de conformidad las condiciones físicas del equipo y componentes registrados.</small></div>');
+        w.document.write('<script>window.onload=function(){window.print();}<\/script></body></html>');
+        w.document.close();
+    };
+
+    document.querySelectorAll('canvas[id^="firmaRecepcion-"]').forEach(function (c) {
+        const folio = c.id.replace('firmaRecepcion-', '');
+        iniciarFirmaPad(c.id, 'inputFirmaRecepcion-' + folio);
+    });
+    iniciarFirmaPad('firmaEntregaPad', 'inputFirmaEntregaB64');
+})();
+</script>

@@ -1258,4 +1258,47 @@ class PosTallerController
 
         return $guardadas;
     }
+
+    private static function guardarFirmaConformidad(\Illuminate\Http\Request $request, string $folio, string $etapa, string $campoInput): ?string
+    {
+        $raw = trim((string) $request->input($campoInput, ''));
+        if ($raw === '' || ! preg_match('/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/is', $raw, $m)) {
+            return null;
+        }
+        $ext = strtolower($m[1]) === 'jpeg' ? 'jpg' : strtolower($m[1]);
+        $bin = base64_decode($m[2], true);
+        if ($bin === false || strlen($bin) < 300 || strlen($bin) > 4000000) {
+            return null;
+        }
+        $folioLimpio = preg_replace('/[^A-Za-z0-9_-]/', '_', $folio) ?: 'ORDEN';
+        $etapaLimpia = preg_replace('/[^a-z0-9_-]/', '_', strtolower($etapa)) ?: 'conformidad';
+        $dirRel = "taller/evidencias/{$folioLimpio}/{$etapaLimpia}";
+        $dirAbs = storage_path("app/public/{$dirRel}");
+        if (! is_dir($dirAbs)) {
+            @mkdir($dirAbs, 0775, true);
+        }
+        $nombre = "firma_{$etapaLimpia}_" . date('Ymd_His') . '_' . substr(md5(uniqid('', true)), 0, 6) . ".{$ext}";
+        if (@file_put_contents($dirAbs . DIRECTORY_SEPARATOR . $nombre, $bin) !== false) {
+            return '/storage/' . "{$dirRel}/{$nombre}";
+        }
+        return null;
+    }
+
+    private static function contarFotosSubidasEnRequest(\Illuminate\Http\Request $request): int
+    {
+        $total = 0;
+        foreach (['evidencias_fotos', 'evidencias_recepcion', 'evidencias_entrega'] as $campo) {
+            $archivos = $request->file($campo);
+            if (! $archivos) {
+                continue;
+            }
+            $lista = is_array($archivos) ? $archivos : [$archivos];
+            foreach ($lista as $f) {
+                if ($f && $f->isValid()) {
+                    $total++;
+                }
+            }
+        }
+        return $total;
+    }
 }

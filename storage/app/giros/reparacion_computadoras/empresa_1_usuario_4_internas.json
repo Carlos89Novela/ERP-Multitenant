@@ -3,10 +3,10 @@
     "subtitulo_panel": "Gestión operativa aislada del taller",
     "fuente_familia": "Inter, system-ui, -apple-system, sans-serif",
     "icono_predeterminado": "💻",
-    "color_primario": "#4f46e5",
-    "color_acento": "#059669",
-    "color_fondo": "#f4f6f9",
-    "color_tarjeta": "#ffffff",
+    "color_primario": "#6366f1",
+    "color_acento": "#10b981",
+    "color_fondo": "#09090b",
+    "color_tarjeta": "#111115",
     "mostrar_metricas": true,
     "mostrar_ultimas_ordenes": true
 }
