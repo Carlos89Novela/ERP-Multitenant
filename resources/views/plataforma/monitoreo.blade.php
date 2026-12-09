@@ -59,6 +59,19 @@
                                 @endforeach
                             </div>
                         </td>
+                            @php
+                                $modulosGiroDisponibles = \App\Models\Empresa::paginasPermitidasParaGiro((string) $emp->giro_comercial);
+                            @endphp
+                            <div class="mt-2 pt-2 border-t border-white/10 w-full">
+                                <div class="text-[11px] tpl-muted mb-1">Módulos del giro ({{ count($emp->paginas_habilitadas ?? []) }}/{{ count($modulosGiroDisponibles) }} activos):</div>
+                                <div class="flex flex-wrap gap-1">
+                                    @foreach($modulosGiroDisponibles as $claveMod => $etiquetaMod)
+                                        @php $activoMod = in_array($claveMod, $emp->paginas_habilitadas ?? [], true); @endphp
+                                        <span class="px-2 py-0.5 text-[11px] rounded {{ $activoMod ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/5 text-slate-400 line-through' }}">{{ $etiquetaMod }}</span>
+                                    @endforeach
+                                </div>
+                            </div>
+                        </td>
                         <td class="py-3 px-3 tpl-mono">
                             <span class="font-semibold">{{ number_format($emp->saldo_timbres) }}</span>
                             <span class="ml-1 text-xs {{ $estadoTimbres === 'ok' ? 'text-emerald-400' : ($estadoTimbres === 'bajo' ? 'text-amber-400' : 'text-rose-400') }}">
