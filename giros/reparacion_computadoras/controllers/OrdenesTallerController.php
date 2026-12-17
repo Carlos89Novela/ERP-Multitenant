@@ -266,8 +266,11 @@ class OrdenesTallerController extends Controller
      * cargando el equipo de trabajo y el catálogo de refacciones con
      * existencias disponibles.
      */
-    public function ver(Request $request, string $folio): ViewContract|RedirectResponse
+    public function ver(Request $request, string $folio, ?string $folioReal = null): ViewContract|RedirectResponse
     {
+        if ($folioReal !== null && $folioReal !== '') {
+            $folio = $folioReal;
+        }
         View::addNamespace('taller_computadoras', base_path('giros/reparacion_computadoras/views'));
 
         /** @var UsuarioTaller $usuario */

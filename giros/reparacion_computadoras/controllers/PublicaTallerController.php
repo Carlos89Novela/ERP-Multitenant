@@ -1,20 +1,5 @@
 <?php
 
-/**
- * ============================================================================
- * Controlador de Vista Pública del Taller de Computadoras
- * (PublicaTallerController) — ERP Multitenant
- * ============================================================================
- * Renderiza la página pública del giro de reparación de computadoras para una
- * empresa activa (identificada por `slug` o la primera disponible):
- * - Registro del namespace de vistas `taller_computadoras` y carga de
- *   `AutogestionTallerController`.
- * - Resolución de empresa activa del giro, plantilla visual activa y
- *   configuración pública (`cargarConfiguracionPublica`).
- * - Consulta opcional de una orden de reparación por `folio` en la conexión
- *   `giro_reparacion_computadoras` y renderizado de la vista pública.
- */
-
 namespace Giros\ReparacionComputadoras\Controllers;
 
 use Illuminate\Http\Request;
@@ -25,30 +10,53 @@ use Illuminate\Support\Facades\View;
 
 class PublicaTallerController extends Controller
 {
-    // ------------------------------------------------------------------------
-    // Visualización pública del taller y consulta de orden por folio
-    // ------------------------------------------------------------------------
-
-    /**
-     * Resuelve la empresa, configuración visual, plantilla y posible orden por
-     * folio, y renderiza la vista pública del taller de computadoras.
-     */
     public function show(Request $request, ?string $slug = null)
     {
         require_once __DIR__ . '/AutogestionTallerController.php';
         View::addNamespace('taller_computadoras', base_path('giros/reparacion_computadoras/views'));
 
-        // Consultar empresa activa del giro (por slug si se indica o la primera por ID)
-        $empresasQuery = DB::connection('mysql')
+        $empresasActivasQuery = DB::connection('mysql')
             ->table('empresas')
             ->where('giro_comercial', 'reparacion_computadoras')
             ->where('activa', true);
 
-        $empresa = $slug
-            ? (clone $empresasQuery)->where('slug', $slug)->first()
-            : (clone $empresasQuery)->orderBy('id')->first();
+        $empresasPublicas = (clone $empresasActivasQuery)
+            ->orderBy('id')
+            ->get(['id', 'nombre', 'slug', 'rfc']);
 
-        // Obtener plantilla visual activa y configuración pública asociada
+        $slugLimpio = $slug !== null ? trim($slug) : null;
+        $slugNoEncontrado = false;
+        $empresa = null;
+
+        if ($slugLimpio !== null && $slugLimpio !== '') {
+            $empresa = (clone $empresasActivasQuery)
+                ->where('slug', $slugLimpio)
+                ->first();
+
+            if (! $empresa) {
+                $slugNoEncontrado = true;
+            }
+        } else {
+            $empresaSesionId = (int) (
+                $request->session()->get('taller_empresa_id')
+                ?? $request->session()->get('empresa_id')
+                ?? optional($request->user())->empresa_id
+                ?? 0
+            );
+
+            if ($empresaSesionId > 0) {
+                $empresa = (clone $empresasActivasQuery)
+                    ->where('id', $empresaSesionId)
+                    ->first();
+            }
+
+            if (! $empresa) {
+                $empresa = (clone $empresasActivasQuery)
+                    ->orderBy('id')
+                    ->first();
+            }
+        }
+
         $template = $empresa
             ? DB::connection('mysql')
                 ->table('template_configuraciones')
@@ -65,7 +73,6 @@ class PublicaTallerController extends Controller
         $connGiro = DB::connection('giro_reparacion_computadoras');
         $schemaGiro = Schema::connection('giro_reparacion_computadoras');
 
-        // Buscar orden por folio si la empresa existe y la tabla está disponible
         $folioBuscado = trim((string) $request->query('folio', ''));
         $ordenConsultada = null;
         if ($empresa && $folioBuscado !== '' && $schemaGiro->hasTable('ordenes_reparacion')) {
@@ -81,6 +88,9 @@ class PublicaTallerController extends Controller
             'config' => $config,
             'folioBuscado' => $folioBuscado,
             'ordenConsultada' => $ordenConsultada,
+            'slugSolicitado' => $slugLimpio,
+            'slugNoEncontrado' => $slugNoEncontrado,
+            'empresasPublicas' => $empresasPublicas,
         ]);
     }
 }

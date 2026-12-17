@@ -64,7 +64,45 @@ class AutenticadoTaller
         if ((bool) $usuario->debe_cambiar_password && ! in_array($rutaActual, $rutasPermitidasConTemporal, true)) {
             return redirect()->route('taller.computadoras.password.temporal');
         }
+                $empresaIdSlug = (int) (
+            $usuario->empresa_id
+            ?? $request->session()->get('taller_computadoras.empresa_id')
+            ?? $request->session()->get('taller_empresa_id')
+            ?? $request->session()->get('empresa_id')
+            ?? 0
+        );
+
+        if ($empresaIdSlug > 0) {
+            $slugEmpresa = \Illuminate\Support\Facades\DB::connection('mysql')
+                ->table('empresas')
+                ->where('id', $empresaIdSlug)
+                ->value('slug');
+
+            if (! empty($slugEmpresa)) {
+                $request->session()->put('taller_computadoras.empresa_slug', $slugEmpresa);
+                $request->session()->put('taller_empresa_slug', $slugEmpresa);
+
+                $routeName = (string) optional($request->route())->getName();
+
+                if ($request->isMethod('GET')
+                    && str_starts_with($routeName, 'taller.computadoras.')
+                    && ! str_starts_with($routeName, 'taller.computadoras.slug.')
+                    && ! str_contains($routeName, 'evidencias')
+                    && ! str_contains($routeName, 'ping')
+                ) {
+                    $rutaConSlug = str_replace('taller.computadoras.', 'taller.computadoras.slug.', $routeName);
+                    if (\Illuminate\Support\Facades\Route::has($rutaConSlug)) {
+                        $params = $request->route()->parameters();
+                        unset($params['slug']);
+                        $params = array_merge(['slug' => $slugEmpresa], $params);
+                        $queryStr = $request->getQueryString();
+                        $dest = route($rutaConSlug, $params) . ($queryStr ? ('?' . $queryStr) : '');
+                        return redirect()->to($dest);
+                    }
+                }
+            }
+        }
 
         return $next($request);
-    }
+}
 }

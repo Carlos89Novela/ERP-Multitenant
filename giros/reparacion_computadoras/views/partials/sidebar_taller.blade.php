@@ -1,4 +1,16 @@
 @php
+    $slugActivoSidebar = request()->route('slug')
+        ?? (session('taller_computadoras.empresa_slug') ?? session('taller_empresa_slug'))
+        ?? (\Illuminate\Support\Facades\DB::connection('mysql')->table('empresas')->where('id', (int) (session('taller_computadoras.empresa_id') ?? session('taller_empresa_id') ?? session('empresa_id') ?? 0))->value('slug'));
+    $rutaTaller = function (string $nombreBase, array $extra = []) use ($slugActivoSidebar) {
+        $nombreConSlug = str_replace('taller.computadoras.', 'taller.computadoras.slug.', $nombreBase);
+        if (! empty($slugActivoSidebar) && \Illuminate\Support\Facades\Route::has($nombreConSlug)) {
+            return route($nombreConSlug, array_merge(['slug' => $slugActivoSidebar], $extra));
+        }
+        return route($nombreBase, $extra);
+    };
+@endphp
+@php
     $rolSidebar = str_replace(['-', ' '], '_', mb_strtolower(trim((string) ($usuario->rol_empresa ?? ''))));
     $esPropietarioSidebar = $rolSidebar === 'propietario';
     $esGerenciaSidebar = in_array($rolSidebar, ['propietario', 'gerente', 'subgerente', 'sub_gerente', 'admin', 'administrador'], true);
@@ -84,21 +96,21 @@
 
         <nav class="space-y-1.5 text-sm">
             @unless($esMostradorSidebar)
-                <a href="{{ route('taller.computadoras.dashboard') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs('taller.computadoras.dashboard') ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.dashboard') ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Dashboard</a>
+                <a href="{{ $rutaTaller('taller.computadoras.dashboard') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs('taller.computadoras.dashboard') ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.dashboard') ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Dashboard</a>
             @endunless
 
             @if($esTecnicoSidebar)
-                <a href="{{ route('taller.computadoras.ordenes') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs(['taller.computadoras.ordenes', 'taller.computadoras.ordenes.*']) ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs(['taller.computadoras.ordenes', 'taller.computadoras.ordenes.*']) ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Servicios / Estación</a>
+                <a href="{{ $rutaTaller('taller.computadoras.ordenes') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs(['taller.computadoras.ordenes', 'taller.computadoras.ordenes.*']) ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs(['taller.computadoras.ordenes', 'taller.computadoras.ordenes.*']) ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Servicios / Estación</a>
             @endif
 
             @if($esGerenciaSidebar)
-                <a href="{{ route('taller.computadoras.ordenes') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs(['taller.computadoras.ordenes', 'taller.computadoras.ordenes.*']) ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs(['taller.computadoras.ordenes', 'taller.computadoras.ordenes.*']) ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Órdenes solicitadas</a>
+                <a href="{{ $rutaTaller('taller.computadoras.ordenes') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs(['taller.computadoras.ordenes', 'taller.computadoras.ordenes.*']) ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs(['taller.computadoras.ordenes', 'taller.computadoras.ordenes.*']) ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Órdenes solicitadas</a>
             @endif
 
             @if($esGerenciaSidebar || $esMostradorSidebar)
-                <a href="{{ route('taller.computadoras.pos') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs('taller.computadoras.pos*') ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.pos*') ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">POS / Mostrador</a>
-                <a href="{{ route('taller.computadoras.garantias') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs('taller.computadoras.garantias*') ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.garantias*') ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Devoluciones / Garantías</a>
-                <a href="{{ route('taller.computadoras.notas.credito') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs('taller.computadoras.notas.credito*') ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.notas.credito*') ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Notas de Crédito</a>
+                <a href="{{ $rutaTaller('taller.computadoras.pos') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs('taller.computadoras.pos*') ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.pos*') ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">POS / Mostrador</a>
+                <a href="{{ $rutaTaller('taller.computadoras.garantias') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs('taller.computadoras.garantias*') ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.garantias*') ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Devoluciones / Garantías</a>
+                <a href="{{ $rutaTaller('taller.computadoras.notas.credito') }}" class="block px-3 py-2 rounded-lg transition {{ request()->routeIs('taller.computadoras.notas.credito*') ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.notas.credito*') ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Notas de Crédito</a>
             @endif
 
             @if($esGerenciaSidebar)
@@ -108,11 +120,11 @@
                         <span class="text-xs transition-transform group-open:rotate-180" style="color: var(--taller-muted);">▾</span>
                     </summary>
                     <div class="px-2 pb-2 pt-1 space-y-1 border-t text-xs" style="border-color: var(--taller-border);">
-                        <a href="{{ route('taller.computadoras.inventario') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Panel general</a>
-                        <a href="{{ route('taller.computadoras.inventario.sucursales') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario.sucursales') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario.sucursales') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Sucursales y almacenes</a>
-                        <a href="{{ route('taller.computadoras.inventario.entradas') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario.entradas') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario.entradas') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Entradas y catálogo</a>
-                        <a href="{{ route('taller.computadoras.inventario.movimientos') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario.movimientos') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario.movimientos') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Salidas, consumos y traspasos</a>
-                        <a href="{{ route('taller.computadoras.inventario.existencias') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario.existencias') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario.existencias') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Existencias y Kardex</a>
+                        <a href="{{ $rutaTaller('taller.computadoras.inventario') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Panel general</a>
+                        <a href="{{ $rutaTaller('taller.computadoras.inventario.sucursales') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario.sucursales') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario.sucursales') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Sucursales y almacenes</a>
+                        <a href="{{ $rutaTaller('taller.computadoras.inventario.entradas') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario.entradas') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario.entradas') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Entradas y catálogo</a>
+                        <a href="{{ $rutaTaller('taller.computadoras.inventario.movimientos') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario.movimientos') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario.movimientos') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Salidas, consumos y traspasos</a>
+                        <a href="{{ $rutaTaller('taller.computadoras.inventario.existencias') }}" class="block px-2.5 py-1.5 rounded transition {{ request()->routeIs('taller.computadoras.inventario.existencias') ? 'font-semibold text-white' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.inventario.existencias') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Existencias y Kardex</a>
                     </div>
                 </details>
             @endif
@@ -124,22 +136,22 @@
                 </summary>
                 <div class="px-2 pb-2 pt-1 space-y-1 border-t text-xs" style="border-color: var(--taller-border);">
                     @if($esPropietarioSidebar)
-                        <a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'publica']) }}" class="block px-2.5 py-1.5 rounded {{ (request()->routeIs('taller.computadoras.autogestion') && request('ambito', 'publica') === 'publica') ? 'taller-sublink-activo text-white font-semibold shadow-sm' : $txtSubLinkInactivo }}" style="{{ (request()->routeIs('taller.computadoras.autogestion') && request('ambito', 'publica') === 'publica') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">
+                        <a href="{{ $rutaTaller('taller.computadoras.autogestion', ['ambito' => 'publica']) }}" class="block px-2.5 py-1.5 rounded {{ (request()->routeIs('taller.computadoras.autogestion') && request('ambito', 'publica') === 'publica') ? 'taller-sublink-activo text-white font-semibold shadow-sm' : $txtSubLinkInactivo }}" style="{{ (request()->routeIs('taller.computadoras.autogestion') && request('ambito', 'publica') === 'publica') ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">
                             Página pública
                         </a>
                     @endif
-                    <a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'internas']) }}" class="block px-2.5 py-1.5 rounded {{ (request()->routeIs('taller.computadoras.autogestion') && (request('ambito') === 'internas' || (! $esPropietarioSidebar && request('ambito', 'internas') === 'internas'))) ? 'taller-sublink-activo text-white font-semibold shadow-sm' : $txtSubLinkInactivo }}" style="{{ (request()->routeIs('taller.computadoras.autogestion') && (request('ambito') === 'internas' || (! $esPropietarioSidebar && request('ambito', 'internas') === 'internas'))) ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">
+                    <a href="{{ $rutaTaller('taller.computadoras.autogestion', ['ambito' => 'internas']) }}" class="block px-2.5 py-1.5 rounded {{ (request()->routeIs('taller.computadoras.autogestion') && (request('ambito') === 'internas' || (! $esPropietarioSidebar && request('ambito', 'internas') === 'internas'))) ? 'taller-sublink-activo text-white font-semibold shadow-sm' : $txtSubLinkInactivo }}" style="{{ (request()->routeIs('taller.computadoras.autogestion') && (request('ambito') === 'internas' || (! $esPropietarioSidebar && request('ambito', 'internas') === 'internas'))) ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">
                         Páginas internas (Mi tema)
                     </a>
                     @if($esPropietarioSidebar)
-                        <a href="{{ route('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos']) }}" class="block px-3 py-1.5 rounded-lg text-xs font-medium {{ request()->routeIs('taller.computadoras.autogestion') && request('ambito') === 'promociones_descuentos' ? 'taller-sublink-activo text-white font-semibold' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.autogestion') && request('ambito') === 'promociones_descuentos' ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Promociones y Descuentos</a>
+                        <a href="{{ $rutaTaller('taller.computadoras.autogestion', ['ambito' => 'promociones_descuentos']) }}" class="block px-3 py-1.5 rounded-lg text-xs font-medium {{ request()->routeIs('taller.computadoras.autogestion') && request('ambito') === 'promociones_descuentos' ? 'taller-sublink-activo text-white font-semibold' : $txtSubLinkInactivo }}" style="{{ request()->routeIs('taller.computadoras.autogestion') && request('ambito') === 'promociones_descuentos' ? 'background-color: var(--taller-primary); color: #fff;' : '' }}">Promociones y Descuentos</a>
                     @endif
                 </div>
             </details>
 
             @if($esPropietarioSidebar)
-                <a href="{{ route('taller.computadoras.correos') }}" class="block px-3 py-2 rounded-lg transition {{ (request()->routeIs('taller.computadoras.correos*') || request()->is('*correos*')) ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ (request()->routeIs('taller.computadoras.correos*') || request()->is('*correos*')) ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Correos de sucursales</a>
-                <a href="{{ route('taller.computadoras.publica') }}" target="_blank" class="block px-3 py-2 rounded-lg hover:opacity-90 {{ $txtLinkInactivo }}" style="background-color: var(--taller-surface);">
+                <a href="{{ $rutaTaller('taller.computadoras.correos') }}" class="block px-3 py-2 rounded-lg transition {{ (request()->routeIs('taller.computadoras.correos*') || request()->is('*correos*')) ? 'font-semibold text-white' : $txtLinkInactivo }}" style="{{ (request()->routeIs('taller.computadoras.correos*') || request()->is('*correos*')) ? 'background-color: var(--taller-primary); color: #fff;' : 'background-color: var(--taller-surface);' }}">Correos de sucursales</a>
+                <a href="{{ $rutaTaller('taller.computadoras.publica') }}" target="_blank" class="block px-3 py-2 rounded-lg hover:opacity-90 {{ $txtLinkInactivo }}" style="background-color: var(--taller-surface);">
                     Ver página pública
                 </a>
             @endif
@@ -171,7 +183,7 @@
     </div>
     <script>
     (function () {
-        const PING_URL = "{{ route('taller.computadoras.ping') }}";
+        const PING_URL = "{{ $rutaTaller('taller.computadoras.ping') }}";
         const DB_NAME = 'taller_pos_offline_db_v1';
         const STORE_NAME = 'ventas_pendientes';
 
@@ -263,7 +275,7 @@
             if (typeof window.sincronizarColaOfflinePos === 'function') {
                 window.sincronizarColaOfflinePos(true).then(verificarEstadoServidorCentral);
             } else {
-                window.location.href = "{{ route('taller.computadoras.pos') }}";
+                window.location.href = "{{ $rutaTaller('taller.computadoras.pos') }}";
             }
         });
 
@@ -273,7 +285,7 @@
         setInterval(verificarEstadoServidorCentral, 15000);
     })();
     </script>
-        <form method="POST" action="{{ route('taller.computadoras.logout') }}">
+        <form method="POST" action="{{ $rutaTaller('taller.computadoras.logout') }}">
             @csrf
             <button type="submit" class="w-full py-2 px-3 text-xs font-medium taller-surface hover:opacity-90 text-left" style="color: var(--taller-text);">
                 Cerrar sesión

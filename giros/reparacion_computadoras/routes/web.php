@@ -286,3 +286,87 @@ Route::get('/reportes/cortes.csv', [ReportesTallerController::class, 'cortesCsv'
 Route::get('/reportes/cortes.pdf', [ReportesTallerController::class, 'cortesPdf'])->name('taller.computadoras.reportes.cortes.pdf');
 Route::get('/reportes/kardex.csv', [ReportesTallerController::class, 'kardexCsv'])->name('taller.computadoras.reportes.kardex.csv');
 Route::get('/reportes/kardex.pdf', [ReportesTallerController::class, 'kardexPdf'])->name('taller.computadoras.reportes.kardex.pdf');
+
+
+// Soporte de {slug} explícito en todas las rutas del giro
+Route::middleware('web')->prefix('giros/reparacion-computadoras/{slug}')->where(['slug' => '[a-z0-9-]+'])->group(function () {
+    Route::get('/login', [LoginTallerController::class, 'showLogin'])->name('taller.computadoras.slug.login');
+    Route::post('/login', [LoginTallerController::class, 'login'])->name('taller.computadoras.slug.login.submit');
+
+    Route::middleware(AutenticadoTaller::class)->group(function () {
+        Route::get('/', [DashboardTallerController::class, 'index'])->name('taller.computadoras.slug.dashboard');
+        Route::get('/ordenes', [OrdenesTallerController::class, 'index'])->name('taller.computadoras.slug.ordenes');
+        Route::get('/ordenes/{folio}', [OrdenesTallerController::class, 'ver'])->name('taller.computadoras.slug.ordenes.ver');
+        Route::post('/ordenes/{folio}/actualizar', [OrdenesTallerController::class, 'actualizar'])->name('taller.computadoras.slug.ordenes.actualizar');
+        Route::post('/ordenes/{folio}/tomar', [OrdenesTallerController::class, 'tomarServicio'])->name('taller.computadoras.slug.ordenes.tomar');
+
+        Route::get('/pos', [PosTallerController::class, 'index'])->name('taller.computadoras.slug.pos');
+        Route::post('/pos', [PosTallerController::class, 'store'])->name('taller.computadoras.slug.pos.store');
+        Route::post('/pos/sincronizar-offline', [PosTallerController::class, 'sincronizarOffline'])->name('taller.computadoras.slug.pos.sincronizar.offline');
+        Route::get('/ping-servidor', fn () => response()->json(['ok' => true, 'ts' => now()->toIso8601String()]))->name('taller.computadoras.slug.ping');
+        Route::post('/pos/ordenes/{folio}/recibir', [PosTallerController::class, 'recibirOrden'])->name('taller.computadoras.slug.pos.ordenes.recibir');
+        Route::get('/pos/ticket/{ventaId}/termico', [PosTallerController::class, 'ticketTermico'])->name('taller.computadoras.slug.pos.ticket.termico');
+        Route::post('/pos/turnos/abrir', [TurnosCajaTallerController::class, 'abrirTurno'])->name('taller.computadoras.slug.pos.turnos.abrir');
+        Route::post('/pos/turnos/{turnoId}/conteo', [TurnosCajaTallerController::class, 'completarConteoTurno'])->name('taller.computadoras.slug.pos.turnos.conteo');
+        Route::post('/pos/cortes', [TurnosCajaTallerController::class, 'generarCorte'])->name('taller.computadoras.slug.pos.cortes.store');
+        Route::get('/pos/cortes/{corteId}/ticket', [TurnosCajaTallerController::class, 'ticketCorte'])->name('taller.computadoras.slug.pos.corte.ticket');
+        Route::post('/pos/ventas/{ventaId}/asignar-turno', [TurnosCajaTallerController::class, 'asignarTurnoVenta'])->name('taller.computadoras.slug.pos.ventas.asignar.turno');
+
+        Route::get('/garantias-devoluciones', [GarantiasDevolucionesTallerController::class, 'index'])->name('taller.computadoras.slug.garantias');
+        Route::post('/garantias-devoluciones/servicio', [GarantiasDevolucionesTallerController::class, 'storeServicio'])->name('taller.computadoras.slug.garantias.servicio.store');
+        Route::post('/garantias-devoluciones/servicio/{garantiaId}/estado', [GarantiasDevolucionesTallerController::class, 'actualizarEstadoServicio'])->name('taller.computadoras.slug.garantias.servicio.estado');
+        Route::post('/garantias-devoluciones/accesorios', [GarantiasDevolucionesTallerController::class, 'storeAccesorio'])->name('taller.computadoras.slug.garantias.accesorio.store');
+        Route::post('/garantias-devoluciones/accesorios/{accesorioId}/aceptar', [GarantiasDevolucionesTallerController::class, 'aceptarAccesorio'])->name('taller.computadoras.slug.garantias.accesorios.aceptar');
+
+        Route::get('/notas-credito', [FacturacionTallerController::class, 'historialNotasCredito'])->name('taller.computadoras.slug.notas.credito');
+
+        Route::get('/correos-sucursales', [CorreosSucursalTallerController::class, 'index'])->name('taller.computadoras.slug.correos');
+        Route::post('/correos-sucursales/{usuarioId}', [CorreosSucursalTallerController::class, 'actualizar'])->name('taller.computadoras.slug.correos.actualizar');
+
+        Route::get('/inventario', [InventarioTallerController::class, 'index'])->name('taller.computadoras.slug.inventario');
+        Route::get('/inventario/sucursales', [InventarioTallerController::class, 'index'])->defaults('seccion', 'sucursales')->name('taller.computadoras.slug.inventario.sucursales');
+        Route::get('/inventario/entradas', [InventarioTallerController::class, 'index'])->defaults('seccion', 'entradas')->name('taller.computadoras.slug.inventario.entradas');
+        Route::get('/inventario/movimientos', [InventarioTallerController::class, 'index'])->defaults('seccion', 'movimientos')->name('taller.computadoras.slug.inventario.movimientos');
+        Route::get('/inventario/salidas-ajustes', [InventarioTallerController::class, 'index'])->defaults('seccion', 'salidas_ajustes')->name('taller.computadoras.slug.inventario.salidas_ajustes');
+        Route::get('/inventario/traspasos', [InventarioTallerController::class, 'index'])->defaults('seccion', 'traspasos')->name('taller.computadoras.slug.inventario.traspasos');
+        Route::get('/inventario/existencias', [InventarioTallerController::class, 'index'])->defaults('seccion', 'existencias')->name('taller.computadoras.slug.inventario.existencias');
+
+        Route::get('/autogestion', [AutogestionTallerController::class, 'edit'])->name('taller.computadoras.slug.autogestion');
+        Route::post('/autogestion/general', [AutogestionTallerController::class, 'updateGeneral'])->name('taller.computadoras.slug.autogestion.general');
+        Route::post('/autogestion/carrusel/config', [AutogestionTallerController::class, 'actualizarCarruselConfig'])->name('taller.computadoras.slug.autogestion.carrusel.config');
+        Route::post('/autogestion/imagenes', [AutogestionTallerController::class, 'agregarImagen'])->name('taller.computadoras.slug.autogestion.imagenes.store');
+        Route::delete('/autogestion/imagenes/{imagenId}', [AutogestionTallerController::class, 'eliminarImagen'])->name('taller.computadoras.slug.autogestion.imagenes.destroy');
+        Route::post('/autogestion/servicios', [AutogestionTallerController::class, 'agregarServicio'])->name('taller.computadoras.slug.autogestion.servicios.store');
+        Route::delete('/autogestion/servicios/{indice}', [AutogestionTallerController::class, 'eliminarServicio'])->name('taller.computadoras.slug.autogestion.servicios.destroy');
+        Route::post('/autogestion/promociones', [AutogestionTallerController::class, 'agregarPromocion'])->name('taller.computadoras.slug.autogestion.promociones.store');
+        Route::delete('/autogestion/promociones/{indice}', [AutogestionTallerController::class, 'eliminarPromocion'])->name('taller.computadoras.slug.autogestion.promociones.destroy');
+        Route::post('/autogestion/descuentos-pos', [AutogestionTallerController::class, 'guardarReglasDescuentoPos'])->name('taller.computadoras.slug.autogestion.descuentos.pos.store');
+        Route::match(['put', 'patch'], '/autogestion/combos-pos/{comboId}', [AutogestionTallerController::class, 'actualizarComboPos'])->name('taller.computadoras.slug.autogestion.combos.pos.update');
+        Route::delete('/autogestion/combos-pos/{comboId}', [AutogestionTallerController::class, 'eliminarComboPos'])->name('taller.computadoras.slug.autogestion.combos.pos.destroy');
+        Route::post('/pos/facturar', [FacturacionTallerController::class, 'facturarDesdePos'])->name('taller.computadoras.slug.pos.facturar');
+
+        Route::post('/logout', [LoginTallerController::class, 'logout'])->name('taller.computadoras.slug.logout');
+        Route::get('/logout', [LoginTallerController::class, 'logout']);
+        Route::get('/cambiar-password-temporal', [CambioPasswordTemporalTallerController::class, 'show'])->name('taller.computadoras.slug.password.temporal');
+        Route::post('/cambiar-password-temporal', [CambioPasswordTemporalTallerController::class, 'update'])->name('taller.computadoras.slug.password.temporal.guardar');
+    });
+
+    Route::get('/publica', [PublicaTallerController::class, 'show'])->name('taller.computadoras.slug.publica');
+    Route::get('/cliente/acceso', [ClienteTallerController::class, 'mostrarAcceso'])->defaults('modo', 'login')->name('taller.computadoras.slug.cliente.acceso');
+    Route::get('/cliente/login', [ClienteTallerController::class, 'mostrarAcceso'])->defaults('modo', 'login')->name('taller.computadoras.slug.cliente.login');
+    Route::post('/cliente/login', [ClienteTallerController::class, 'iniciarSesion'])->name('taller.computadoras.slug.cliente.login.store');
+    Route::get('/cliente/registro', [ClienteTallerController::class, 'mostrarAcceso'])->defaults('modo', 'registro')->name('taller.computadoras.slug.cliente.registro');
+    Route::post('/cliente/registro', [ClienteTallerController::class, 'registrar'])->name('taller.computadoras.slug.cliente.registro.store');
+    Route::post('/cliente/logout', [ClienteTallerController::class, 'cerrarSesion'])->name('taller.computadoras.slug.cliente.logout');
+    Route::get('/cliente', [ClienteTallerController::class, 'portal'])->name('taller.computadoras.slug.cliente.portal');
+    Route::post('/cliente/equipos', [ClienteTallerController::class, 'registrarEquipoYOrden'])->name('taller.computadoras.slug.cliente.equipos.store');
+    Route::post('/cliente/ordenes/{ordenId}/autorizar', [ClienteTallerController::class, 'autorizarOrden'])->name('taller.computadoras.slug.cliente.ordenes.autorizar');
+    Route::post('/cliente/datos-facturacion', [ClienteTallerController::class, 'guardarDatosFacturacion'])->name('taller.computadoras.slug.cliente.facturacion.guardar');
+
+    Route::get('/facturacion', [FacturacionTallerController::class, 'portalPublico'])->name('taller.computadoras.slug.facturacion.portal');
+    Route::get('/facturacion/buscar-rfc', [FacturacionTallerController::class, 'buscarRfcPublico'])->name('taller.computadoras.slug.publica.facturacion.buscar_rfc');
+    Route::post('/facturacion', [FacturacionTallerController::class, 'procesarDesdePortal'])->name('taller.computadoras.slug.facturacion.portal.store');
+    Route::get('/autofactura/{token}', [FacturacionTallerController::class, 'showPorQr'])->name('taller.computadoras.slug.autofactura.qr');
+    Route::post('/autofactura/{token}', [FacturacionTallerController::class, 'procesarPorQr'])->name('taller.computadoras.slug.autofactura.qr.store');
+    Route::get('/facturacion/comprobante/{uuid}', [FacturacionTallerController::class, 'verComprobante'])->name('taller.computadoras.slug.facturacion.comprobante');
+});

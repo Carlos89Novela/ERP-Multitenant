@@ -627,7 +627,7 @@
 
 
                     </div>
-                    @if($puedeGestionarPromos)
+                    @if($puedeGestionarPromos && !empty($cmb['id'] ?? null))
 <form method="POST" action="{{ route('taller.computadoras.autogestion.combos.pos.destroy', ['comboId' => $cmb['id']]) }}">
                         @csrf
                         @method('DELETE')
