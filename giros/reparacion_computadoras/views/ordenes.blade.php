@@ -255,7 +255,10 @@
                 @foreach($ordenes as $orden)
                     @php
                         $stStyle = $badgeEstado($orden['estado'] ?? '');
-                        $urlDetalle = route('taller.computadoras.ordenes.ver', ['folio' => $orden['folio']]);
+                        $slugRuta = request()->route('slug') ?? ($orden['empresa_slug'] ?? ($orden['slug'] ?? null));
+                        $urlDetalle = $slugRuta
+                            ? route('taller.computadoras.slug.ordenes.ver', ['slug' => $slugRuta, 'folio' => $orden['folio']])
+                            : route('taller.computadoras.ordenes.ver', ['folio' => $orden['folio']]);
                         $asigListaActual = $orden['asignado_a_id'] ?? null;
                     @endphp
                     <div class="taller-card p-5 space-y-3 hover:border-indigo-500/50 transition">
